@@ -852,7 +852,7 @@ function renderSimpleHome() {
   const unsent = list.filter((d) => d.status === "접수" || d.status === "재접수").length;
   const waitAfter = list.filter((d) => M.photoMissing(d, "noafter") && M.isOpen(d)).length;
   view().innerHTML = `<div class="home2 simple-home" id="simple-home">
-    ${inviteCardHtml()}${homeSyncHtml()}${vendorHomeHtml()}
+    ${homeSyncHtml()}${vendorHomeHtml()}
     ${rid !== "manager" ? roleBanner(rid) : ""}
     <p class="sm-sum">미조치 <b>${n(open.length)}</b>건 · 오늘 등록 ${n(todayN)}건 · 전체 ${n(list.length)}건</p>
     ${hp("new") ? `<button type="button" class="btn btn-primary btn-xl" id="sm-new" data-go="#/new">＋ 하자 등록</button>` : ""}
@@ -887,7 +887,7 @@ ROUTES.home = async () => {
   { const sl = list.filter((d) => !M.locParts(d).dong); if (sl.length || sitePlaces().length) hpChips.push({ name: "단지 공용", o: sl.filter(M.isOpen).length, a: sl.length, site: true }); }
   const hpSc = relScale(hpChips.map((c) => c.o)); for (const c of hpChips) c.cls = hpSc.cls(c.o);
   view().innerHTML = `<div class="home2${rid !== "manager" ? " role-" + rid : ""}">
-    ${inviteCardHtml()}${homeSyncHtml()}${vendorHomeHtml()}
+    ${homeSyncHtml()}${vendorHomeHtml()}
     ${rid !== "manager" ? roleBanner(rid) : ""}
     ${hp("search") ? `<form class="search" id="qsearch" role="search"><input class="inp" id="qs" type="search" inputmode="search" placeholder="동·호·내용 검색" data-ph-ex="예: ${esc(exampleQuery(p))}" aria-label="빠른 검색"><button class="btn btn-primary" type="submit">검색</button></form>` : ""}
     ${hp("stat") ? `<section class="card home-stat">
@@ -1699,7 +1699,6 @@ ROUTES.places = async () => {
   const sc = relScale([...dongCards.map(val.d), ...sites.map(val.s)]);
   const waitN = roleId() === "manager" ? PD().filter((d) => d.waitReport && M.isWaitConfirm(d)).length : 0;
   view().innerHTML = `<div class="places">
-    ${inviteCardHtml()}
     ${waitN ? `<button type="button" class="cw-mini" id="pl-wait" data-go="#/confirm">확인 대기 ${n(waitN)}건</button>` : ""}
     <form class="search" id="pl-search" role="search"><input class="inp" id="pl-q" type="search" inputmode="search" placeholder="동·호·내용 검색" data-ph-ex="예: ${esc(exampleQuery(p))}" aria-label="검색"><button class="btn btn-primary" type="submit">검색</button><button class="btn" type="button" id="pl-filter">필터${nfN ? ` <b>${nfN}</b>` : ""}</button></form>
     ${presets().length ? presetRowHtml("home") : ""}
@@ -5007,14 +5006,9 @@ function onRemoteChange() {
     rerender();
   }, 250);
 }
-
-/** 1.6.6 홈·위치·헤더에서 바로 팀 초대. 소유자·편집은 초대 시트, 아니면 로그인→팀 만들기/참여 안내 */
+/** 1.6.7 헤더의 작은 ‘👥 초대’ 버튼. 소유자·편집은 초대 시트, 아니면 로그인→팀 만들기/참여 안내 */
 function canSendTeamInvite() {
   return !!(Sync.attached() && Sync.signedIn() && Sync.state.wsDoc && !isViewerNow() && ["owner", "editor"].includes(Sync.state.ws?.role));
-}
-function inviteCardHtml() {
-  const sub = canSendTeamInvite() ? "카톡·링크로 팀원 초대" : "로그인 후 팀을 만들거나, 초대코드로 참여";
-  return `<section class="card invite-card" id="home-invite"><button type="button" class="inv-hit" id="btn-home-invite" aria-label="팀 초대"><span class="inv-ico" aria-hidden="true">👥</span><span class="inv-t"><b>팀 초대</b><small>${sub}</small></span><span class="chev">›</span></button></section>`;
 }
 async function copyTeamInviteLink() {
   const code = Sync.state.wsDoc?.inviteCode; if (!code) return toast("초대코드가 아직 없어요");
@@ -5155,7 +5149,6 @@ function initSync() {
   Sync.onChange((stt) => { paintSyncChip(stt); if (VT.managerOn()) VT.startManager(vendorHooks); else VT.stopManager(); });
   $("#sync-chip")?.addEventListener("click", () => go("#/sync"));
   $("#btn-team-invite")?.addEventListener("click", () => openTeamInviteSheet());
-  document.addEventListener("click", (e) => { if (e.target.closest?.("#btn-home-invite")) { e.preventDefault(); openTeamInviteSheet(); } });
   paintSyncChip();
   // 보기 전용 멤버가 고치려 하면 안내
   window.addEventListener("unhandledrejection", (e) => { if (e.reason?.readOnly) { e.preventDefault(); busy(false); toast(e.reason.message); } });
@@ -5279,8 +5272,12 @@ ROUTES.sync = async () => {
         b.disabled = true; const r = await VT.createInvite({ vendorId: v.id, vendorName: v.name, projectId: S.pid, projectName: P()?.name || "", days: Number($("#vi-days").value) || 7 }); b.disabled = false;
         showVendorInvite(r, v.name); await paintVendorInvites(); return;
       }
-      if (a === "inv-copy") { await copyTeamInviteLink(); }
-      if (a === "inv-kakao") { await shareTeamInviteKakao(); }
+      if (a === "inv-copy") { (await copyText(Sync.inviteLink(Sync.state.wsDoc.inviteCode))) ? toast("초대 링크를 복사했어요") : toast("복사 실패"); }
+      if (a === "inv-kakao") {
+        const text = `[하자싹] ‘${ws.name}’ 팀 현장에 초대합니다.\n아래 링크를 열고 구글로 로그인하면 참여돼요.\n${Sync.inviteLink(Sync.state.wsDoc.inviteCode)}\n(초대코드 ${Sync.state.wsDoc.inviteCode})`;
+        const r = await shareKakao({ text });
+        if (r === "kakao-pc" || r === "copied") toast("초대 내용 복사됨 — 카카오톡 대화방에 붙여넣기(Ctrl+V)", { ms: 6000 });
+      }
       if (a === "inv-new") { if (!(await ask("초대코드를 새로 만들까요? 예전 코드·링크로는 더 이상 참여할 수 없어요."))) return; await Sync.regenerateCode(); toast("새 초대코드를 만들었어요"); }
       if (a === "rename") { const n2 = await prompt2("팀 현장 이름", ws.name); if (n2) { await Sync.renameWorkspace(n2.trim()); toast("이름을 바꿨어요"); } }
       if (a === "to-local") { if (Sync.state.pending && !(await ask(`아직 안 올라간 변경 ${Sync.state.pending}건은 이 팀 현장을 다시 열면 이어서 올라가요. 전환할까요?`))) return; busy(true, "전환 중…"); await Sync.switchTo(null); }

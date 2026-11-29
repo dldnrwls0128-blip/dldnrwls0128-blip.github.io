@@ -15,11 +15,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .hdr-spacer{flex:0 0 0}
 #btn-back{min-width:var(--tap);height:var(--tap);border:0;background:none;color:inherit;font-size:30px;line-height:1;border-radius:12px;cursor:pointer}
 .hdr-btn{min-height:40px;padding:0 12px;border:1px solid #fff6;border-radius:10px;background:#ffffff1a;color:#fff;font-weight:600;cursor:pointer;white-space:nowrap}
-.hdr-invite{flex:none;padding:0 10px;font-size:13px;font-weight:700}
-@media (max-width:400px){.hdr-invite{padding:0 8px;font-size:12px}.hdr-invite .inv-lab{display:none}}
-.invite-card{padding:0;margin-bottom:12px;overflow:hidden;border:1.5px solid var(--brand)}
-.invite-card .inv-hit{width:100%;display:flex;align-items:center;gap:10px;text-align:left;min-height:56px;padding:10px 14px;border:0;background:none;cursor:pointer;color:inherit}
-.invite-card .inv-ico{font-size:22px;flex:none}.invite-card .inv-t{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}.invite-card .inv-t b{font-size:15px}.invite-card .inv-t small{font-size:12px;color:var(--sub);font-weight:400}
+.hdr-invite{flex:none;min-height:32px;padding:0 8px;font-size:12px;font-weight:700;gap:3px}
 .inv-sheet .invite{justify-content:center;margin:8px 0 14px}.inv-sheet .invite .code{font-size:26px}.inv-sheet .btn-col{margin-top:4px}
 #view{flex:1;padding:12px 12px calc(88px + var(--safe-b));max-width:760px;width:100%;margin:0 auto}
 .tab-bar{position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;background:var(--card);border-top:1px solid var(--line);padding-bottom:var(--safe-b)}
