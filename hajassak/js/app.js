@@ -1767,6 +1767,7 @@ ROUTES.grid = async (qq) => {
   view().innerHTML = `
     <div class="chips wrap dong-chips">${p.dongs.map((d) => `<button type="button" class="chip ${!siteMode && d.id === dong.id ? "on" : ""}" data-d="${esc(d.name)}">${esc(d.name)}</button>`).join("")}<button type="button" class="chip chip-site ${siteMode ? "on" : ""}" id="chip-site" aria-pressed="${siteMode}">단지 공용</button></div>
     <div class="list-hd">${siteMode ? `<b>단지 공용</b><span class="help">지하주차장·부대시설 등</span>` : `<b>${esc(dong.name)}</b><span class="help">미조치 ${list.filter(M.isOpen).length} / ${list.length}건</span>`}<span class="sp"></span>${siteMode ? "" : `<button type="button" class="btn btn-sm" id="g-list">📋 이 동 하자 목록</button>`}<button type="button" class="btn btn-sm" id="pl-all">▦ 전체 위치</button></div>
+    ${siteMode || !canBulkCommon() ? "" : `<button type="button" class="btn btn-primary btn-block" id="g-bulk">＋ 여러 세대에 같은 하자 등록</button>`}
     ${commonZone}${siteZone}
     ${xk.length ? `<div class="pl-fon"><span>🔎 필터 ${xk.length}개 적용 중 — 칸 색·숫자는 이 조건 기준이에요</span><button type="button" class="btn btn-sm" id="g-fclr">해제</button></div>` : ""}
     ${heatLegendHtml(th)}
@@ -1780,6 +1781,7 @@ ROUTES.grid = async (qq) => {
   $("#pl-all", view()).addEventListener("click", () => go("#/places"));
   $("#chip-site", view()).addEventListener("click", () => replace("#/grid?site=1"));
   $("#g-list", view())?.addEventListener("click", () => { S.filter = { ...stripLoc(S.filter), dong: dong.name, ...(th.basis === "all" || nfG.status ? {} : { status: "_open" }) }; LS.set("filter", S.filter); S.listMode = "list"; go("#/list"); });
+  $("#g-bulk", view())?.addEventListener("click", () => { startDraft({ dong: dong.name }); S.bulk = { dong: dong.name, hos: [], f0: "", f1: "" }; go(`#/bulk?dong=${encodeURIComponent(dong.name)}`); });
   $("#g-fclr", view())?.addEventListener("click", () => { S.filter = {}; LS.set("filter", {}); rerender(); });
   $$("[data-d]", view()).forEach((b) => b.addEventListener("click", () => replace(`#/grid?dong=${encodeURIComponent(b.dataset.d)}`)));
   $$("[data-ho]", view()).forEach((b) => b.addEventListener("click", () => go(`#/unit?dong=${encodeURIComponent(dong.name)}&ho=${b.dataset.ho}`)));
@@ -1791,6 +1793,214 @@ ROUTES.grid = async (qq) => {
   $("#cm-dong-all", view())?.addEventListener("click", () => { S.filter = { dong: [dong.name], common: "_any" }; LS.set("filter", S.filter); go("#/list"); });
   $("#heat-cfg", view())?.addEventListener("click", () => heatSheet());
 };
+/** 동의 실제 세대 호수(층·라인·없는 층/라인·추가 호 반영) */
+function unitsOfDong(dong) {
+  if (!dong) return [];
+  const out = [];
+  const start = dong.unitStart || 1, top = dong.floors || 0;
+  for (let f = start; f <= top; f++) out.push(...M.unitsOf(dong, String(f)));
+  return [...new Set(out)].sort((a, b) => Number(a) - Number(b));
+}
+/** 시공관리자만: 한 동의 여러 세대에 같은 하자를 한꺼번에 등록 */
+const canBulkCommon = () => !isViewerNow() && roleId() === "manager";
+const BULK_COMMON_MAX = 120;
+const bulkTplOf = (p) => (Array.isArray(p?.commonTemplates) ? p.commonTemplates : []);
+const TPL_FIELDS = ["room", "part", "locEtc", "trade", "subTrade", "type", "category", "severity", "content", "vendorId"];
+function ensureBulk(dongName) {
+  S.bulk = S.bulk || { dong: "", hos: [], f0: "", f1: "" };
+  if (dongName && S.bulk.dong !== dongName) S.bulk = { dong: dongName, hos: [], f0: "", f1: "" };
+  return S.bulk;
+}
+ROUTES.bulk = async (qq) => {
+  if (!canBulkCommon()) { toast("이 화면에서는 여러 세대 등록을 쓸 수 없어요"); return replace("#/places"); }
+  const p = P();
+  if (!p?.dongs?.length) { toast("먼저 현장의 동을 만들어 주세요"); return replace("#/project"); }
+  const dongName = qq.dong || S.bulk?.dong || p.dongs[0].name;
+  const dong = p.dongs.find((d) => d.name === dongName) || p.dongs[0];
+  const bk = ensureBulk(dong.name);
+  if (!S.draft || S.draft._editId) startDraft({ dong: dong.name });
+  const dr = S.draft; if (!dr.dong) dr.dong = dong.name;
+  if (dr.vendorAuto === undefined) dr.vendorAuto = true;
+  let trade = p.trades.find((t) => t.name === dr.trade) || p.trades.find((t) => M.sameTrade(t.name, dr.trade));
+  let cands = M.vendorsForTrade(S.vendors, dr.trade, p.id, PD());
+  const auto = autoVendorOf(dr, cands);
+  if (dr.vendorAuto) dr.vendorId = auto?.id || (dr.trade ? "" : dr.vendorId);
+  const units = unitsOfDong(dong);
+  const lines = M.linesOf(dong);
+  const floors = [];
+  for (let f = dong.floors; f >= (dong.unitStart || 1); f--) if (M.unitsOf(dong, String(f)).length) floors.push(f);
+  bk.hos = bk.hos.filter((h) => units.includes(h));
+  const sel = new Set(bk.hos);
+  const nSel = sel.size;
+  const tpls = bulkTplOf(p);
+  setTab("new"); setHeader("여러 세대에 같은 하자", { backBtn: true });
+  const lineLab = (l) => String(l).padStart(2, "0");
+  const floorOpts = (cur) => floors.slice().reverse().map((f) => `<option value="${f}" ${String(cur) === String(f) ? "selected" : ""}>${M.floorLabel(f)}</option>`).join("");
+  if (!bk.f0) bk.f0 = String(floors.at(-1) || "");
+  if (!bk.f1) bk.f1 = String(floors[0] || "");
+  view().innerHTML = `
+    <p class="help">한 동의 여러 세대에 <b>같은 내용</b>으로 하자를 한 번에 넣어요. 세대마다 따로 조치·확인할 수 있어요.</p>
+    <section class="fsec" id="bk-loc"><h3 class="fsec-h"><span class="n">1</span>세대 선택 <em>*</em> <small id="bk-n">${nSel ? `<b>${n(nSel)}</b>세대` : "아직 없음"}</small></h3>
+      <div class="chips wrap">${p.dongs.map((d) => `<button type="button" class="chip ${d.name === dong.name ? "on" : ""}" data-dong="${esc(d.name)}">${esc(d.name)}</button>`).join("")}</div>
+      <div class="chips wrap bk-acts">
+        <button type="button" class="chip ${nSel === units.length && units.length ? "on" : ""}" id="bk-all">이 동 전체 (${n(units.length)})</button>
+        <button type="button" class="chip" id="bk-none">선택 해제</button>
+      </div>
+      <div class="fld"><span>층 범위</span><div class="row wrap">
+        <select class="inp" id="bk-f0" aria-label="시작 층">${floorOpts(bk.f0)}</select>
+        <span>~</span>
+        <select class="inp" id="bk-f1" aria-label="끝 층">${floorOpts(bk.f1)}</select>
+        <button type="button" class="btn btn-sm" id="bk-floors">이 층만 선택</button>
+      </div></div>
+      <div class="fld"><span>라인 (호 끝자리)</span><div class="chips wrap" id="bk-lines">${lines.map((l) => { const hos = units.filter((h) => Number(h) % 100 === l); const on = hos.length && hos.every((h) => sel.has(h)); return `<button type="button" class="chip ${on ? "on" : ""}" data-line="${l}">${lineLab(l)}라인 <small>${hos.length}</small></button>`; }).join("")}</div></div>
+      <div class="hgrid" id="bk-grid" style="--cols:${lines.length}">${floors.map((f) => { const us = new Set(M.unitsOf(dong, String(f))); return `<div class="hf">${f}F</div>` + lines.map((l) => String(f * 100 + l)).map((ho) => {
+        if (!us.has(ho)) return `<span class="hc hx" aria-hidden="true"></span>`;
+        const on = sel.has(ho);
+        return `<button type="button" class="hc ${on ? "on" : ""}" data-ho="${ho}" aria-pressed="${on}" aria-label="${ho}호">${ho}</button>`;
+      }).join(""); }).join("")}</div>
+    </section>
+    <section class="fsec" id="bk-what"><h3 class="fsec-h"><span class="n">2</span>실·공종·내용 <em>*</em></h3>
+      ${tpls.length ? `<div class="fld"><span>저장한 공통 하자 템플릿</span><div class="chips wrap" id="bk-tpls">${tpls.map((t) => `<button type="button" class="chip" data-tpl="${esc(t.id)}">${esc(t.name || t.content || t.trade || "템플릿")}</button>`).join("")}</div></div>` : ""}
+      <div class="fld"><span>실</span>${chipRow("room", p.rooms, dr.room, { allowAdd: true, ua: (o) => isUserItem("rooms", o) })}</div>
+      <div class="fld"><span>부위</span>${chipRow("part", p.parts, dr.part, { allowAdd: true, ua: (o) => isUserItem("parts", o) })}</div>
+      <div class="fld"><span>구분</span>${chipRow("category", M.catsOf(p), dr.category, { allowAdd: true, ua: (o) => isUserItem("categories", o) })}</div>
+      <div class="fld"><span>공종 <em>*</em></span>${chipRow("trade", p.trades.map((t) => t.name), dr.trade, { allowAdd: true, ua: (o) => isUserItem("trades", o) })}</div>
+      ${trade?.subs?.length ? `<div class="fld"><span>세부공종</span>${chipRow("subTrade", trade.subs, dr.subTrade)}</div>` : ""}
+      <div class="fld"><span>유형</span>${chipRow("type", p.types, dr.type, { allowAdd: true, ua: (o) => isUserItem("types", o) })}</div>
+      <div class="fld"><span>중요도</span>${chipRow("severity", M.SEVERITIES, dr.severity)}</div>
+      <label class="fld"><span>내용 <em>*</em></span><textarea class="inp" id="f-content" rows="3" placeholder="예: 알파룸 벽지 얼룩">${esc(dr.content || "")}</textarea></label>
+    </section>
+    <section class="fsec" id="bk-save"><h3 class="fsec-h"><span class="n">3</span>업체·기한 · 사진(선택)</h3>
+      <label class="fld"><span>담당업체 ${auto && dr.vendorAuto ? `<small class="sugg auto">자동 · ${esc(auto.why || "")}</small>` : ""}</span>
+        <select class="inp" id="f-vendor"><option value="">업체 미지정</option>${S.vendors.map((v) => `<option value="${v.id}" ${v.id === dr.vendorId ? "selected" : ""}>${esc(v.name)}</option>`).join("")}</select></label>
+      <label class="fld"><span>조치기한</span><div class="row"><input class="inp" type="date" id="f-due" value="${esc(dr.due || "")}">${[3, 7, 14].map((d) => `<button type="button" class="chip" data-due="${d}">+${d}일</button>`).join("")}</div></label>
+      <div class="fld"><span>참고 사진 <small class="help">선택 · 첫 세대에만 남기고 복사하지 않아요</small></span>
+        <div class="photos" id="ph-list">${(dr.photos || []).map((ph, i) => `<div class="ph"><img src="${ph.url}" alt="사진 ${i + 1}"><button type="button" class="ph-x" data-rmph="${i}" aria-label="사진 삭제">✕</button></div>`).join("")}
+          <button type="button" class="ph-add cam" id="btn-cam" aria-label="촬영">📷<span>${(dr.photos || []).length ? "한 장 더" : "촬영"}</span></button></div>
+        <div class="ph-more"><button type="button" class="btn btn-sm" id="btn-alb">🖼 앨범</button></div>
+      </div>
+    </section>
+    <label class="chk bk-savetpl"><input type="checkbox" id="bk-savetpl"> 이 내용을 공통 하자 템플릿으로 저장 (다음에 불러오기)</label>
+    <div class="form-act"><button type="button" class="btn btn-primary btn-lg btn-block" id="bk-go" ${nSel ? "" : "disabled"}>${nSel ? `${n(nSel)}세대에 등록` : "세대를 먼저 고르세요"}</button></div>
+    <p class="help" id="form-err" role="alert"></p>`;
+  const sync = () => { dr.content = $("#f-content")?.value || ""; dr.due = $("#f-due")?.value || ""; dr.vendorId = $("#f-vendor")?.value || ""; };
+  const redraw = () => { sync(); rerender(); };
+  $$("[data-dong]", view()).forEach((b) => b.addEventListener("click", () => { sync(); replace(`#/bulk?dong=${encodeURIComponent(b.dataset.dong)}`); }));
+  $("#bk-all")?.addEventListener("click", () => { bk.hos = [...units]; redraw(); });
+  $("#bk-none")?.addEventListener("click", () => { bk.hos = []; redraw(); });
+  $("#bk-f0")?.addEventListener("change", () => { bk.f0 = $("#bk-f0").value; });
+  $("#bk-f1")?.addEventListener("change", () => { bk.f1 = $("#bk-f1").value; });
+  $("#bk-floors")?.addEventListener("click", () => {
+    const a = Number($("#bk-f0").value), b2 = Number($("#bk-f1").value); const lo = Math.min(a, b2), hi = Math.max(a, b2);
+    bk.f0 = String(lo); bk.f1 = String(hi);
+    bk.hos = units.filter((h) => { const f = Number(M.floorOfHo(h)); return f >= lo && f <= hi; });
+    redraw();
+  });
+  $$("[data-line]", view()).forEach((b) => b.addEventListener("click", () => {
+    const l = Number(b.dataset.line); const hos = units.filter((h) => Number(h) % 100 === l);
+    const allOn = hos.length && hos.every((h) => sel.has(h));
+    const s = new Set(bk.hos);
+    if (allOn) hos.forEach((h) => s.delete(h)); else hos.forEach((h) => s.add(h));
+    bk.hos = [...s]; redraw();
+  }));
+  $$("[data-ho]", view()).forEach((b) => b.addEventListener("click", () => {
+    const s = new Set(bk.hos); if (s.has(b.dataset.ho)) s.delete(b.dataset.ho); else s.add(b.dataset.ho);
+    bk.hos = [...s]; redraw();
+  }));
+  $$("[data-tpl]", view()).forEach((b) => b.addEventListener("click", () => {
+    const tpl = tpls.find((x) => x.id === b.dataset.tpl); if (!tpl) return;
+    sync();
+    for (const k of TPL_FIELDS) if (tpl[k] != null) dr[k] = tpl[k];
+    if (tpl.dueDays) dr.due = M.addDays(tpl.dueDays);
+    dr.vendorAuto = false; redraw(); toast("템플릿을 불러왔어요");
+  }));
+  $$("[data-chips]", view()).forEach((row) => row.addEventListener("click", async (e) => {
+    const b = e.target.closest("button"); if (!b) return; sync();
+    const k = row.dataset.chips; let v = b.dataset.v;
+    const LK = { trade: "trades", type: "types", category: "categories", room: "rooms", part: "parts" }[k];
+    if (LK && b.dataset.ua && e.target.closest("[data-ed]")) { await editListItem(LK, v); return rerender(); }
+    if (b.dataset.add) {
+      const nv = await addListItem(LK || k); if (nv == null) return;
+      v = nv; if (k === "trade") { /* addListItem already saved */ }
+    }
+    if (k === "trade") { dr.trade = dr.trade === v ? "" : v; dr.tradeAuto = false; dr.subTrade = ""; dr.vendorAuto = true; }
+    else if (k === "subTrade") dr.subTrade = dr.subTrade === v ? "" : v;
+    else if (dr[k] === v) dr[k] = ""; else dr[k] = v;
+    rerender();
+  }));
+  $$("[data-due]", view()).forEach((b) => b.addEventListener("click", () => { dr.due = M.addDays(+b.dataset.due); redraw(); }));
+  $("#f-vendor")?.addEventListener("change", () => { dr.vendorId = $("#f-vendor").value; dr.vendorAuto = false; });
+  const addPh = async (capture) => {
+    sync(); const files = await pickFile("image/*", { capture, multiple: !capture }); if (!files.length) return;
+    busy(true, "사진 압축 중…"); dr.photos ||= [];
+    for (const f of files) {
+      try { const at = new Date().toISOString(); const on = burnOn(); const c = await compressImage(f, { stamp: on ? stampInfo(stampOf({ ...dr, dong: dong.name, ho: bk.hos[0] || "" }), "before", at) : null }); dr.photos.push({ ...c, at, stamp: on ? "1" : "0", url: URL.createObjectURL(c.thumb) }); }
+      catch (err) { toast(err.message); }
+    }
+    busy(false); rerender();
+  };
+  $("#btn-cam")?.addEventListener("click", () => addPh(true));
+  $("#btn-alb")?.addEventListener("click", () => addPh(false));
+  $$("[data-rmph]", view()).forEach((b) => b.addEventListener("click", () => { sync(); (dr.photos || []).splice(+b.dataset.rmph, 1); rerender(); }));
+  const saveTplIfAsked = async () => {
+    if (!$("#bk-savetpl")?.checked) return;
+    const nameDef = [dr.trade, dr.room, dr.part, (dr.content || "").slice(0, 16)].filter(Boolean).join(" · ") || "공통 하자";
+    const r = await formSheet({ title: "공통 하자 템플릿 이름", ok: "저장", fields: [{ k: "v", label: "이름", value: nameDef, placeholder: "예: 알파룸 벽지" }], validate: ({ v }) => (!v.trim() ? "이름을 적어 주세요" : "") });
+    if (!r) return;
+    const tpl = { id: M.uid("ct"), name: r.v.trim(), dueDays: p.dueDays ?? 7 };
+    for (const k of TPL_FIELDS) tpl[k] = dr[k] || "";
+    p.commonTemplates = [tpl, ...bulkTplOf(p).filter((x) => x.name !== tpl.name)].slice(0, 20);
+    await saveProject(p);
+    toast("템플릿을 저장했어요");
+  };
+  $("#bk-go")?.addEventListener("click", async () => {
+    sync();
+    const hos = bk.hos.filter((h) => units.includes(h));
+    const err = $("#form-err");
+    if (!hos.length) { err.textContent = "세대를 골라 주세요"; return; }
+    if (hos.length > BULK_COMMON_MAX) { err.textContent = `한 번에 최대 ${BULK_COMMON_MAX}세대예요. 층·라인으로 나눠 등록해 주세요.`; return; }
+    const content = (dr.content || "").trim();
+    if (!dr.trade) { err.textContent = "공종을 골라 주세요"; return; }
+    if (!content && !dr.type) { err.textContent = "내용 또는 유형을 적어 주세요"; return; }
+    if (!(await ask(`${dong.name} ${n(hos.length)}세대에 같은 하자를 등록할까요?\n각 세대마다 따로 조치·확인할 수 있어요.`, { ok: `${n(hos.length)}세대에 등록` }))) return;
+    await saveTplIfAsked();
+    busy(true, `등록 중… 0/${hos.length}`);
+    const now = new Date().toISOString();
+    const photos = dr.photos || [];
+    const made = [];
+    try {
+      for (let i = 0; i < hos.length; i++) {
+        const ho = hos[i];
+        const d = { id: M.uid("h"), projectId: p.id, createdAt: now, status: "접수", memo: "", origin: "local",
+          dong: dong.name, core: "", floor: M.floorOfHo(ho), ho, common: "", room: dr.room || "", part: dr.part || "", locEtc: dr.locEtc || "",
+          trade: dr.trade || "", subTrade: dr.subTrade || "", type: dr.type || "", category: dr.category || "", severity: dr.severity || "보통",
+          content, vendorId: dr.vendorId || "", due: dr.due || M.addDays(p.dueDays ?? 7), pin: null,
+          history: [{ at: now, status: "접수", note: `공통 하자 일괄 등록(${hos.length}세대)` }] };
+        await saveDefect(d);
+        if (i === 0 && photos.length) {
+          for (const ph of photos) {
+            await db.put("photos", { id: M.uid("ph"), defectId: d.id, kind: "before", blob: ph.blob, thumb: ph.thumb, w: ph.w, h: ph.h, at: ph.at, stamp: ph.stamp || "1" });
+            const m = S.pidx.get(d.id) || { before: 0, after: 0 }; m.before++; S.pidx.set(d.id, m);
+          }
+        }
+        made.push(d.id);
+        if (i % 5 === 4 || i === hos.length - 1) busy(true, `등록 중… ${i + 1}/${hos.length}`);
+      }
+    } catch (e) {
+      busy(false);
+      toast(made.length ? `${made.length}세대까지 등록하다 멈췄어요: ${e.message || e}` : (e.message || "등록에 실패했어요"));
+      return;
+    }
+    for (const ph of photos) { try { URL.revokeObjectURL(ph.url); } catch {} }
+    S.draft = null; S.bulk = { dong: dong.name, hos: [], f0: "", f1: "" };
+    busy(false);
+    window.__bulkCommon = { n: made.length, ids: made, dong: dong.name };
+    S.filter = { dong: dong.name }; LS.set("filter", S.filter); S.listMode = "list";
+    toast(`${made.length}세대에 같은 하자를 등록했어요`);
+    go("#/list");
+  });
+};
+
 function heatLegendHtml(th, { gear = true } = {}) {
   return `<div class="legend" id="heat-legend">${M.heatLegend(th).map((x) => `<span class="lg"><span class="hm h${x.lv}"></span>${esc(x.label)}</span>`).join("")}<span class="lg"><span class="hm odl"></span>기한초과</span>
     <span class="lg-basis">${th.basis === "all" ? "전체" : "미조치"} 기준${th.mode === "auto" ? " · 자동" : ""}</span>${gear ? '<button type="button" class="lg-gear" id="heat-cfg" aria-label="색 기준 설정" title="색 기준 설정">⚙</button>' : ""}</div>`;
@@ -2190,6 +2400,7 @@ function renderForm() {
       ${[3, 7, 14].map((d) => `<button type="button" class="chip" data-due="${d}">+${d}일</button>`).join("")}</div></label></section>
     <div class="form-act">${editing ? `<button type="button" class="btn btn-lg" id="btn-cancel">취소</button>` : `<button type="button" class="btn btn-lg" id="btn-save-next">저장 후 계속</button>`}
       <button type="submit" class="btn btn-primary btn-lg">${editing ? "수정 저장" : "저장"}</button></div>
+    ${!editing && canBulkCommon() ? `<p class="help"><button type="button" class="btn btn-sm" id="btn-to-bulk">여러 세대에 같은 하자로 등록 ›</button> 한 동의 여러 호에 같은 내용으로 한꺼번에</p>` : ""}
     <p class="help" id="form-err" role="alert"></p></form>`;
   const stepState = () => { const c = ($("#f-content")?.value || dr.content || "").trim();
     const st = { loc: !!M.locText(dr), ph: dr.photos.length > 0 || prevPhotos.before > 0, what: (!!dr.trade || roleId() === "resident") && !!(c || dr.type), save: false };
@@ -2283,6 +2494,12 @@ function renderForm() {
   };
   $("#dform").addEventListener("submit", (e) => { e.preventDefault(); save(false); });
   $("#btn-save-next")?.addEventListener("click", () => save(true));
+  $("#btn-to-bulk")?.addEventListener("click", () => {
+    sync();
+    const dn = dr.dong || p.dongs[0]?.name || "";
+    S.bulk = { dong: dn, hos: dr.ho ? [dr.ho] : (S.bulk?.dong === dn ? (S.bulk.hos || []) : []), f0: "", f1: "" };
+    go(dn ? `#/bulk?dong=${encodeURIComponent(dn)}` : "#/bulk");
+  });
 }
 
 /* 위치 선택기: 동/공용부 → 층 → 호 → 실 → 부위 (단계마다 뒤로가기 한 칸).
@@ -5031,7 +5248,7 @@ async function initUpdates() {
   } catch {}
 }
 /* ---------- 동기화(Firebase) ---------- */
-const UNSAFE_ROUTES = ["new", "edit", "wizard", "import", "imported", "lists", "dong", "project"];
+const UNSAFE_ROUTES = ["new", "edit", "wizard", "import", "imported", "lists", "dong", "project", "bulk"];
 let _remoteT = 0, _remoteToast = 0;
 function onRemoteChange() {
   if (VT.managerOn()) { VT.schedulePublish(); VT.reingest(); }

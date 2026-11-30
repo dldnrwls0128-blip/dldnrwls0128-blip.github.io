@@ -948,3 +948,13 @@ form.search .tg-fav{padding:6px 8px;font-size:12px;min-height:36px;min-width:36p
 .tab-bar{justify-content:space-around}
 .tab-item.tab-new .plus{width:44px;height:44px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--brand,#147a6b);color:#fff;font-size:24px;line-height:1}
 .dd-ft{padding:8px 12px 12px;display:flex;justify-content:flex-end}
+
+/* 1.6.9 여러 세대에 같은 하자 */
+#g-bulk{margin:8px 0 10px}
+#bk-loc .row .inp{flex:1;min-width:88px;width:auto}
+#bk-loc .row{flex-wrap:nowrap}
+#bk-floors{flex:none}
+#bk-n{font-weight:400;color:var(--sub)} #bk-n b{color:var(--brand);font-size:16px}
+#bk-grid .hc.on{background:var(--brand);border-color:var(--brand);color:#fff}
+.bk-acts{margin:6px 0}
+.chk.bk-savetpl{display:flex;align-items:center;gap:8px;margin:8px 0;font-size:14px}
