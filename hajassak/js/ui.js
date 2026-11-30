@@ -146,7 +146,7 @@ export function prompt2(message, value = "", { ok = "확인", type = "text", pla
 export function choose(title, options) {
   return new Promise((resolve) => {
     let val = null;
-    const s = openSheet({ title, html: `<div class="opt-list">${options.map((o, i) => `<button type="button" class="opt" data-i="${i}">${o.icon ? `<span class="opt-ico">${o.icon}</span>` : ""}<span><b>${esc(o.label)}</b>${o.sub ? `<small>${esc(o.sub)}</small>` : ""}</span></button>`).join("")}</div>` });
+    const s = openSheet({ title, html: `<div class="opt-list">${options.map((o, i) => `<button type="button" class="opt${o.danger ? " danger" : ""}" data-i="${i}">${o.icon ? `<span class="opt-ico">${o.icon}</span>` : ""}<span><b>${esc(o.label)}</b>${o.sub ? `<small>${esc(o.sub)}</small>` : ""}</span></button>`).join("")}</div>` });
     s.onClose = () => resolve(val);
     $$(".opt", s.el).forEach((b) => b.addEventListener("click", () => { val = options[+b.dataset.i].value; s.close(); }));
   });

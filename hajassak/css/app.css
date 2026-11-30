@@ -36,6 +36,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .btn:disabled{opacity:.45;cursor:not-allowed}
 .btn-primary{background:var(--brand);border-color:var(--brand);color:#fff}
 .btn-danger{color:var(--bad);border-color:currentColor;background:transparent}
+.opt.danger,.opt.danger b{color:var(--bad,#b91c1c)}
 .btn-warn{color:var(--warn);border-color:currentColor}
 .btn-ghost{border-color:transparent;background:transparent;color:var(--sub)}
 .btn-kakao{background:var(--kakao);border-color:var(--kakao);color:var(--kakao-ink)}

@@ -648,7 +648,7 @@ function selBarHtml({ all = false, core = false, unlist = false } = {}) {
       ${all ? '<button type="button" class="btn btn-sm" data-sa="all">전체선택</button>' : ""}
       <button type="button" class="btn btn-sm" data-sa="setadd">목록에 담기</button><button type="button" class="btn btn-sm" data-sa="req">업체에 보내기</button><button type="button" class="btn btn-sm" data-sa="move">🔁 업체 이관</button><button type="button" class="btn btn-sm" data-sa="status">상태변경</button><button type="button" class="btn btn-sm" data-sa="copyto">📋 선택 위치들에 복사</button>${core ? '<button type="button" class="btn btn-sm" data-sa="core">코어 지정</button>' : ""}<button type="button" class="btn btn-sm" data-sa="clear">선택 해제</button>
     </div>
-    <div class="sel-main"><span id="selcount"></span>${unlist ? '<button type="button" class="btn btn-sm" data-sa="setoff">목록에서 빼기</button>' : ""}<button type="button" class="btn btn-sm btn-primary" data-sa="send">업체에 보내기</button><button type="button" class="btn btn-sm" data-sa="done" id="sel-done">조치로</button><button type="button" class="btn btn-sm" id="sel-more" aria-expanded="false" aria-controls="sel-tray">더보기 ▴</button></div></div>`;
+    <div class="sel-main"><span id="selcount"></span>${unlist ? '<button type="button" class="btn btn-sm" data-sa="setoff">목록에서 빼기</button>' : ""}<button type="button" class="btn btn-sm btn-primary" data-sa="send">업체에 보내기</button><button type="button" class="btn btn-sm" data-sa="done" id="sel-done">조치로</button>${!isViewerNow() ? '<button type="button" class="btn btn-sm btn-danger" data-sa="del" id="sel-del">삭제</button>' : ""}<button type="button" class="btn btn-sm" id="sel-more" aria-expanded="false" aria-controls="sel-tray">더보기 ▴</button></div></div>`;
 }
 /** 하단 바 ‘더보기’ 펼치기/접기(테스트는 selMore(true)) */
 function selMore(open) {
@@ -674,6 +674,8 @@ function updateSelBar() {
   const c = $("#selcount"); if (c) c.textContent = `선택 ${n0}건`; if (!n0) selMore(false);
   const openN = selItems().filter((d) => M.isOpen(d)).length; const db = $("#sel-done", bar);
   if (db) { db.hidden = !openN || isViewerNow(); db.textContent = openN ? `조치로 ${n(openN)}건` : "조치로"; }
+  const delb = $("#sel-del", bar);
+  if (delb) { delb.hidden = isViewerNow() || !n0; delb.textContent = n0 ? `삭제 ${n(n0)}건` : "삭제"; }
 }
 /** 하단 바 버튼. pool: ‘전체선택’ 대상 */
 function bindSelBar(pool = [], { unlist } = {}) {
@@ -690,6 +692,7 @@ function bindSelBar(pool = [], { unlist } = {}) {
     if (a === "copyto") return bulkCopySheet(sel);
     if (a === "setadd") return addToSetSheet(sel.map((d) => d.id));
     if (a === "done") return markDoneMany(sel);
+    if (a === "del") return deleteDefects(sel, { counted: true });
     if (a === "setoff") {
       if (!unlist?.id) return;
       if (unlist.kind === "tab" && !canManageTabs()) return toast("보기 전용 멤버라 이 팀 현장을 고칠 수 없어요");
@@ -1907,10 +1910,50 @@ async function copyToNewSheet(d) {
   });
   return s;
 }
+const canDeleteDefects = () => !isViewerNow();
+/** 하자·사진을 묘비(_del)로 지워 팀에 동기화. 확인 창 + 잠시 되돌리기. */
+async function deleteDefects(items, { counted = false } = {}) {
+  if (!canDeleteDefects()) { toast("보기 전용 멤버라 이 팀 현장을 고칠 수 없어요"); return false; }
+  const list = (items || []).filter(Boolean);
+  if (!list.length) return false;
+  const msg = (!counted && list.length === 1) ? "이 하자를 삭제할까요?" : `선택한 하자 ${n(list.length)}건을 삭제할까요?`;
+  if (!(await ask(msg, { ok: "삭제", cancel: "취소", danger: true }))) return false;
+  const snaps = [];
+  const ids = new Set(list.map((d) => d.id));
+  const onItem = /^#\/item\b/.test(location.hash) && ids.has(q().id);
+  const onEdit = /^#\/edit\b/.test(location.hash) && ids.has(q().id);
+  for (const d of list) {
+    const photos = await db.byIndex("photos", "by_defect", d.id);
+    snaps.push({ d: { ...d }, photos });
+    await db.delByIndex("photos", "by_defect", d.id);
+    await db.del("defects", d.id);
+    S.pidx.delete(d.id);
+    S.select.delete(d.id);
+  }
+  S.defects = S.defects.filter((x) => !ids.has(x.id));
+  let restored = false;
+  toast(list.length === 1 ? "삭제됨" : `${n(list.length)}건 삭제됨`, { ms: 5000, action: "되돌리기", onAction: async () => {
+    if (restored) return; restored = true;
+    for (const s of snaps) {
+      await db.put("defects", s.d);
+      if (!S.defects.some((x) => x.id === s.d.id)) S.defects.push(s.d);
+      for (const ph of s.photos) await db.put("photos", ph);
+      const m = { before: 0, after: 0 };
+      for (const ph of s.photos) m[ph.kind === "after" ? "after" : "before"]++;
+      S.pidx.set(s.d.id, m);
+    }
+    toast("되돌렸어요"); rerender();
+  } });
+  if (onItem || onEdit) back();
+  else rerender();
+  return true;
+}
 /** 카드 ⋯ / 길게 누르기 메뉴 */
 async function cardMenu(d) {
   const onSet = (location.hash.split("?")[0] === "#/sets") && q().k;
-  const k = await choose(`${M.locText(d) || "하자"} · ${M.tradeText(d) || ""}`, [onSet ? { icon: "➖", label: "이 목록에서 빼기", value: "setout" } : { icon: "📋", label: "목록에 담기", sub: "이름 붙인 목록으로 모아 보기", value: "set" }, { icon: "📄", label: "복사해서 등록", sub: "같은 내용으로 다른 위치에", value: "copy" }, { icon: "✏️", label: "수정", value: "edit" }, { icon: "📤", label: "업체에 보내기", value: "req" }]);
+  const opts = [onSet ? { icon: "➖", label: "이 목록에서 빼기", value: "setout" } : { icon: "📋", label: "목록에 담기", sub: "이름 붙인 목록으로 모아 보기", value: "set" }, { icon: "📄", label: "복사해서 등록", sub: "같은 내용으로 다른 위치에", value: "copy" }, { icon: "✏️", label: "수정", value: "edit" }, { icon: "📤", label: "업체에 보내기", value: "req" }];
+  if (canDeleteDefects()) opts.push({ icon: "🗑", label: "삭제", sub: "하자와 사진을 지워요", value: "del", danger: true });
+  const k = await choose(`${M.locText(d) || "하자"} · ${M.tradeText(d) || ""}`, opts);
   if (k === "set") return addToSetSheet([d.id]);
   if (k === "setout") {
     const sid = q().k; const next = Sets.toggleIds(loadUserSets(), sid, [d.id], false);
@@ -1919,6 +1962,7 @@ async function cardMenu(d) {
   if (k === "copy") return copyToNewSheet(d);
   if (k === "edit") { startDraft({}, d); return go(`#/edit?id=${d.id}`); }
   if (k === "req") return requestImageFor([d], V(d.vendorId) || null);
+  if (k === "del") return deleteDefects([d]);
 }
 /** 최근 내용 조합(공종·세부공종·유형·내용) — 최근 등록 순, 같은 조합은 하나 */
 function recentCombos(n = 8) {
@@ -2584,7 +2628,7 @@ ROUTES.item = async (qq) => {
     ${plan ? `<section class="card" id="it-plan"><h3>도면 위치 <small>${esc(plan.name)}</small><button type="button" class="btn btn-sm it-pinbtn" id="btn-pinmove">📍 핀 옮기기</button></h3><div class="plan mini"><img src="${(() => { const u = URL.createObjectURL(plan.blob); urls.push(u); return u; })()}" alt="도면"><i class="pin" style="left:${d.pin.x * 100}%;top:${d.pin.y * 100}%"></i></div></section>` : itPlans.length ? `<section class="card" id="it-plan"><h3>도면 위치 <small>아직 핀이 없어요</small></h3><button type="button" class="btn btn-block" id="btn-pinmove">📍 도면에 핀 찍기</button></section>` : ""}
     <section class="card"><h3>메모</h3><textarea class="inp" id="memo" rows="2" placeholder="현장 메모(업체 전달 문구에는 포함되지 않음)">${esc(d.memo || "")}</textarea></section>
     <section class="card"><h3>처리 이력</h3><ol class="hist">${[...(d.history || [])].reverse().map((h) => `<li${h.kind === "transfer" ? ' class="h-move"' : ""}><time>${fmtDT(h.at)}</time> ${h.kind === "transfer" ? `<span class="pill pmove">🔁 이관</span>${h.from && h.from !== h.status ? " " + pill(h.status) : ""}` : pill(h.status)} ${esc(h.kind === "transfer" ? String(h.note || "").replace(/^업체 이관: /, "") : h.note || "")}${h.by ? ` <small class="who">· ${esc(h.by)}</small>` : ""}</li>`).join("")}</ol></section>
-    <button type="button" class="btn btn-danger btn-block" id="btn-del">이 하자 삭제</button>`;
+    ${canDeleteDefects() ? '<button type="button" class="btn btn-danger btn-block" id="btn-del">이 하자 삭제</button>' : ""}`;
   ROUTES._cleanup = () => urls.forEach((u) => URL.revokeObjectURL(u));
   $("#btn-edit").addEventListener("click", () => { startDraft({}, d); go(`#/edit?id=${d.id}`); });
   $("#btn-pinmove")?.addEventListener("click", () => pinDefect(d, itPlans));
@@ -2616,11 +2660,7 @@ ROUTES.item = async (qq) => {
   if (!isViewerNow()) onLongPress(view(), ".ph[data-ph], .ph-open[data-ph]", async (el) => { const id = el.dataset.ph || el.closest("[data-ph]")?.dataset.ph; const ph = photos.find((x) => x.id === id); if (ph && (await removePhoto(ph, d))) rerender(); });
   $("#memo").addEventListener("change", async (e) => { d.memo = e.target.value; await saveDefect(d); toast("메모 저장"); });
   bindSteps(d);
-  $("#btn-del").addEventListener("click", async () => {
-    if (!(await ask("이 하자와 사진을 삭제할까요? 되돌릴 수 없어요.", { ok: "삭제", danger: true }))) return;
-    await db.delByIndex("photos", "by_defect", d.id); await db.del("defects", d.id);
-    S.defects = S.defects.filter((x) => x.id !== d.id); S.pidx.delete(d.id); toast("삭제했어요"); back();
-  });
+  $("#btn-del")?.addEventListener("click", () => deleteDefects([d]));
 };
 /** 목록에서 바로 조치완료(상세와 같은 기록·동기화). 완료로 바꿀 때는 ‘되돌리기’ 스낵바 없음 */
 const askAfterPhoto = () => LS.get("askAfterPhoto", true) !== false;
