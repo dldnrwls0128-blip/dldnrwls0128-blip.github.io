@@ -10,6 +10,7 @@ import * as Sync from "./sync.js";
 import * as RL from "./roles.js";
 import * as SITE from "./sitetypes.js";
 import * as EZ from "./ease.js";
+import { pinSig } from "./pinimg.js";
 import * as VT from "./vendorteam.js";
 import * as Sets from "./sets.js";
 
@@ -138,6 +139,24 @@ async function photoOut(ph, d, { force = false } = {}) {
   if (ph.stamp !== "0" || (!force && !stampOn())) return ph.blob;
   try { return await stampBlob(ph.blob, stampInfo(stampOf(d), ph.kind, ph.at)); } catch { return ph.blob; }
 }
+
+/* ---------- 1.7.0 도면 위치 이미지(업체에 보낼 때 하자마다 핀 위치 그림을 함께) ---------- */
+const pinMod = () => import("./pinimg.js");
+/** 핀이 있는 하자만 카드(JPEG/PNG) 만들기. 도면 그림이 이 기기에 없는 건은 missing으로 셈 */
+async function pinCardsFor(list, { noOf = null, type = "image/jpeg", q = 0.9 } = {}) {
+  const PI = await pinMod();
+  const es = PI.pinEntries(list, S.plans, { noOf: noOf || ((d, i) => i + 1), locText: M.locText, tradeText: M.tradeText });
+  let cards = []; if (es.length) { try { cards = await PI.renderPinCards(es, { type, q }); } catch (er) { console.warn("pin card", er); } }
+  return { PI, cards, missing: es.missing || 0, planned: es.length };
+}
+/** 보내기용 파일: 카드가 많으면 둘씩 이어 붙임 */
+async function pinPagesFor(list, { noOf = null, type = "image/png" } = {}) {
+  const { PI, cards, missing } = await pinCardsFor(list, { noOf, type });
+  const pg = cards.length ? await PI.packPinPages(cards, { per: PI.perPage(cards.length), type }) : [];
+  const ext = type === "image/png" ? "png" : "jpg";
+  return { n: cards.length, missing, blobs: pg.map((x) => x.blob), files: pg.map((x) => new File([x.blob], PI.pinFileName(x, ext), { type })) };
+}
+const hasPinPlan = (d) => !!(d?.pin && Number.isFinite(d.pin.x) && Number.isFinite(d.pin.y) && S.plans.some((p) => p.id === d.pin.planId && p.blob));
 
 /* ---------- 라우터 ---------- */
 const ROUTES = {};
@@ -3077,6 +3096,7 @@ async function sendNextStep(d, i, next) {
   const photos = await db.byIndex("photos", "by_defect", d.id);
   const prevId = d.steps[i].id; const ph = photos.filter((x) => x.stepId === prevId).pop() || photos.filter((x) => x.kind === "after").pop() || photos.filter((x) => x.kind !== "after")[0];
   const files = ph ? [new File([await photoOut(ph, d)], `하자_${next.trade}_요청.jpg`, { type: "image/jpeg" })] : [];
+  try { const { cards } = await pinCardsFor([d], { noOf: () => "", type: "image/jpeg" }); if (cards[0]) files.push(new File([cards[0].blob], `하자_${next.trade}_도면위치.jpg`, { type: "image/jpeg" })); } catch (er) { console.warn("pin step", er); } // 1.7.0
   window.__lastStepSend = { how, text, files: files.length, vendor: v?.name || "", phone };
   if (how === "kakao") { const { shareKakao } = await import("./share.js"); const r = await shareKakao({ text, files }).catch(() => ""); if (r === "kakao-pc" && files[0]) { toast("문구를 복사했어요 · 사진은 내려받아 카톡에 붙여 주세요", { ms: 4000 }); shareOrDownload(files[0], files[0].name); } }
   else { location.href = M.smsHref(phone, text); if (files.length) toast("문자에는 사진이 자동으로 붙지 않아요 — 사진은 카톡으로 보내 주세요", { ms: 4000 }); }
@@ -3174,7 +3194,8 @@ async function photosSendSheet({ items, vendor = null, onSent = null }) {
   const rec = []; for (const d of list) { const ps = (await db.byIndex("photos", "by_defect", d.id)).sort((a, b) => (a.at < b.at ? -1 : 1)); rec.push({ d, b: ps.filter((x) => x.kind !== "after"), a: ps.filter((x) => x.kind === "after") }); }
   busy(false);
   const nB = rec.reduce((a, x) => a + Math.min(x.b.length, 4), 0), nA = rec.reduce((a, x) => a + Math.min(x.a.length, 4), 0); const noPh = rec.filter((x) => !x.b.length && !x.a.length);
-  if (!nB && !nA) return toast("선택한 하자에 사진이 없어요 — 먼저 사진을 찍어 주세요");
+  const nPin = rec.filter((x) => hasPinPlan(x.d)).length; // 1.7.0 도면 위치 그림
+  if (!nB && !nA && !nPin) return toast("선택한 하자에 사진이 없어요 — 먼저 사진을 찍어 주세요");
   const safe = (t) => String(t || "").replace(/[\\/:*?"<>|\s]+/g, "_").slice(0, 24);
   let files = []; const sent = new Set(); const mobile = isMobileDevice();
   const s = openSheet({ title: `${vname} · 사진으로 보내기`, full: true, cls: "photos-sheet",
@@ -3182,6 +3203,7 @@ async function photosSendSheet({ items, vendor = null, onSent = null }) {
       ${noPh.length ? `<p class="help ps-no" id="ps-no">📷 사진 없는 ${n(noPh.length)}건은 빠져요: ${esc(noPh.slice(0, 4).map((x) => M.locText(x.d) || "위치 미지정").join(", "))}${noPh.length > 4 ? " 외" : ""} <button type="button" class="btn btn-sm" id="ps-shoot">지금 촬영</button></p>` : ""}
       <label class="check"><input type="checkbox" id="ps-b" ${nB ? "checked" : "disabled"}> 조치 전 사진 <small>${n(nB)}장</small></label>
       <label class="check"><input type="checkbox" id="ps-a" ${nA ? "checked" : "disabled"}> 조치 후 사진 <small>${n(nA)}장</small></label>
+      <label class="check"><input type="checkbox" id="ps-pin" ${nPin ? "checked" : "disabled"}> 📍 도면 위치 그림 <small>핀 찍은 ${n(nPin)}건 · 건마다 1장</small></label>
       <label class="check"><input type="checkbox" id="ps-band" checked> 사진 아래에 위치·공종·현장명·시각 띠 넣기 <small class="help">(원본은 그대로, 보내는 사본에만)</small></label>
       <button type="button" class="btn btn-sm" id="ps-bandset">🖼 띠에 넣을 항목 설정</button>
       <label class="fld"><span>한 번에 보내는 장수 <small class="help">카카오톡은 한 번에 여러 장 가능 — 많으면 나눠서 보내요</small></span><select class="inp" id="ps-n"><option value="5">5장씩</option><option value="10" selected>10장씩</option><option value="20">20장씩</option><option value="30">30장씩</option></select></label>
@@ -3243,12 +3265,15 @@ async function photosSendSheet({ items, vendor = null, onSent = null }) {
   $("#ps-n", el).addEventListener("change", () => { if (files.length) { sent.clear(); renderOut(); } });
   $("#ps-make", el).addEventListener("click", async () => {
     const useB = $("#ps-b", el).checked, useA = $("#ps-a", el).checked, band = $("#ps-band", el).checked;
-    const total = rec.reduce((a, x) => a + (useB ? Math.min(x.b.length, 4) : 0) + (useA ? Math.min(x.a.length, 4) : 0), 0); if (!total) return toast("보낼 사진 종류를 하나 이상 켜 주세요");
+    const usePin = !!$("#ps-pin", el)?.checked;
+    const total = rec.reduce((a, x) => a + (useB ? Math.min(x.b.length, 4) : 0) + (useA ? Math.min(x.a.length, 4) : 0) + (usePin && hasPinPlan(x.d) ? 1 : 0), 0); if (!total) return toast("보낼 사진 종류를 하나 이상 켜 주세요");
     const out = []; busy(true, `사진 준비 중 0/${total}`);
     try {
+      const pinBy = new Map(); if (usePin) { const r = await pinCardsFor(rec.map((x) => x.d), { noOf: () => "", type: "image/jpeg" }); for (const c of r.cards) pinBy.set(c.d.id, c.blob); }
       for (const x of rec) {
         const pick = [...(useB ? x.b.slice(0, 4).map((ph) => [ph, "조치전"]) : []), ...(useA ? x.a.slice(0, 4).map((ph) => [ph, "조치후"]) : [])];
         for (const [ph, lab] of pick) { const bl = band ? await photoOut(ph, x.d, { force: true }) : ph.blob; out.push(new File([bl], `${String(out.length + 1).padStart(2, "0")}_${safe(M.locText(x.d) || "위치미지정")}_${safe(M.tradeText(x.d))}_${lab}.jpg`, { type: "image/jpeg" })); busy(true, `사진 준비 중 ${out.length}/${total}`); }
+        if (pinBy.has(x.d.id)) { out.push(new File([pinBy.get(x.d.id)], `${String(out.length + 1).padStart(2, "0")}_${safe(M.locText(x.d) || "위치미지정")}_${safe(M.tradeText(x.d))}_도면위치.jpg`, { type: "image/jpeg" })); busy(true, `사진 준비 중 ${out.length}/${total}`); }
       }
     } finally { busy(false); }
     files = out; sent.clear(); copyI = 0; copiedCh.clear(); window.__psFiles = out; renderOut();
@@ -3301,7 +3326,7 @@ async function sendSheet({ items, vendor = null, preselect = null }) {
   let dirty = false;
   const row = (d) => { const pc = photoCount(d).before; return `<div class="srow ${chosen.has(d.id) ? "on" : ""}" data-id="${d.id}">
       <label class="srow-chk"><input type="checkbox" data-sel="${d.id}" ${chosen.has(d.id) ? "checked" : ""} aria-label="${esc(M.locText(d))} 선택"></label>
-      <button type="button" class="srow-body" data-open="${d.id}"><b>${esc(M.locText(d) || "위치 미지정")}</b><small>${esc([M.tradeText(d), d.type].filter(Boolean).join(" · "))} ${esc((d.content || "").slice(0, 40))}</small>
+      <button type="button" class="srow-body" data-open="${d.id}"><b>${esc(M.locText(d) || "위치 미지정")}${hasPinPlan(d) ? ` <span class="srow-pin" title="도면 위치 그림이 함께 가요">📍</span>` : ""}</b><small>${esc([M.tradeText(d), d.type].filter(Boolean).join(" · "))} ${esc((d.content || "").slice(0, 40))}</small>
         <small>${pill(d.status)}${d.due ? ` 기한 ${esc(d.due.slice(5).replace("-", "/"))}` : ""}${M.isOverdue(d, today) ? ' <span class="od">기한초과</span>' : ""}</small></button>
       ${pc ? `<button type="button" class="srow-ph ${phOn.has(d.id) ? "on" : ""}" data-ph="${d.id}" aria-pressed="${phOn.has(d.id)}" title="사진 첨부 켜기/끄기">📷${pc}</button>` : '<span class="srow-ph none" aria-hidden="true"></span>'}</div>`; };
   const s = openSheet({ title: `${vname}에게 보내기 · 선택 ${chosen.size}건`, full: true,
@@ -3309,6 +3334,7 @@ async function sendSheet({ items, vendor = null, preselect = null }) {
       <div class="chips scroll" id="sel-q"><button type="button" class="chip" data-q="all">전체선택</button><button type="button" class="chip" data-q="none">전체해제</button>
         <button type="button" class="chip" data-q="unsent">미전달만 ${list.filter(unsent).length}</button><button type="button" class="chip" data-q="od">기한초과 ${list.filter((d) => M.isOverdue(d, today)).length}</button></div>
       ${dongs.length > 1 || list.length > 3 ? `<div class="row sel-loc"><select class="inp" id="sel-dong" aria-label="동만 선택"><option value="">동 선택…</option>${dongs.map((x) => `<option>${esc(x)}</option>`).join("")}</select><select class="inp" id="sel-ho" aria-label="호만 선택" disabled><option value="">호 선택…</option></select></div>` : ""}
+      ${list.some(hasPinPlan) ? `<p class="help small sel-pin">📍 표시 하자는 도면에 찍은 핀 위치 그림도 함께 가요(이미지·PDF·사진으로 보내기).</p>` : ""}
       <div class="srows" id="srows">${list.map(row).join("")}</div>
       <textarea class="inp mono" id="msg" hidden>${esc(msgOf())}</textarea>
       <p class="help">고른 하자를 <b>표와 참고 사진</b>이 있는 이미지(PNG)로 만듭니다. 카톡 등으로 공유하거나 저장할 수 있어요. 건이 많으면 여러 장으로 나뉩니다.</p>
@@ -3394,8 +3420,10 @@ async function printRequest({ vendor, items }) {
   const { requestDocHtml } = await import("./exporter.js");
   const urls = new Map(); const all = [];
   for (const d of items) { const ph = (await db.byIndex("photos", "by_defect", d.id)).filter((x) => x.kind !== "after").slice(0, 2); const u = []; for (const x of ph) u.push(URL.createObjectURL(await photoOut(x, d))); all.push(...u); urls.set(d.id, u); }
+  const pinUrls = new Map(); // 1.7.0 하자별 도면 위치 그림(표 번호와 같은 번호)
+  try { const sorted = [...items].sort(M.sortDefects); const { cards } = await pinCardsFor(sorted, { type: "image/jpeg" }); for (const c of cards) { const u = URL.createObjectURL(c.blob); all.push(u); pinUrls.set(c.d.id, u); } } catch (er) { console.warn("pin print", er); }
   const root = $("#print-root");
-  root.innerHTML = requestDocHtml({ project: P(), vendor, items, photoUrls: urls, watermark: !Pro.can("pdfNoWatermark"), issuer: S.issuer, today: M.todayStr() });
+  root.innerHTML = requestDocHtml({ project: P(), vendor, items, photoUrls: urls, pinUrls, watermark: !Pro.can("pdfNoWatermark"), issuer: S.issuer, today: M.todayStr() });
   await Promise.all($$("img", root).map((im) => (im.complete ? 0 : new Promise((r) => { im.onload = im.onerror = r; }))));
   busy(false);
   document.body.classList.add("printing");
@@ -3702,7 +3730,11 @@ async function workOrderSheet({ items, filter = null }) {
     try { const R = await import("./reqimg.js"); const pages = await W.renderWoImages({ rows: rows(), meta: meta() });
       const jpgs = await Promise.all(pages.map((pg) => R.toBlob(pg.canvas, "image/jpeg", 0.92))); const pngs = await Promise.all(pages.map((pg) => R.toBlob(pg.canvas, "image/png")));
       const base = `작업지시확인서_${M.todayStr()}`; const files = jpgs.map((b, i) => new File([b], `${base}${jpgs.length > 1 ? "_" + (i + 1) : ""}.jpg`, { type: "image/jpeg" }));
-      imgs = { key, files, pngs }; window.__woImg = { n: pages.length, sizes: pages.map((x) => [x.w, x.h]), rows: pages.map((x) => x.rows), jpg: jpgs.map((b) => b.size) };
+      let pinN = 0; // 1.7.0 하자별 도면 위치 그림을 표 뒤에 붙임
+      try { const rs = rows(); const byId = new Map(items.map((d) => [d.id, d])); const list = rs.map((r) => byId.get(r.id)).filter(Boolean); const no = new Map(rs.map((r) => [r.id, r.no]));
+        const nf = (d) => no.get(d.id) || ""; const pj = await pinPagesFor(list, { noOf: nf, type: "image/jpeg" }); const pp = await pinPagesFor(list, { noOf: nf, type: "image/png" });
+        files.push(...pj.files); pngs.push(...pp.blobs); pinN = pj.n; } catch (er) { console.warn("pin wo", er); }
+      imgs = { key, files, pngs, pinN }; window.__woImg = { pinN, n: pages.length, sizes: pages.map((x) => [x.w, x.h]), rows: pages.map((x) => x.rows), jpg: jpgs.map((b) => b.size) };
     } catch (e) { console.error(e); toast("이미지를 만들지 못했어요: " + (e.message || e)); imgs = null; }
     busy(false); return imgs;
   };
@@ -3745,8 +3777,10 @@ async function workOrderSheet({ items, filter = null }) {
 /* ---------- 1.3.2 사진 포함 PDF (요청서·확인서) ---------- */
 /** 하자 순서대로 사진(조치 전, 하자당 최대 4장) + 설명 */
 async function pdfPhotos(list, noOf, max = 4) { const out = [];
+  let pins = new Map(); try { const r = await pinCardsFor(list, { noOf: (d) => noOf(d), type: "image/jpeg" }); pins = new Map(r.cards.map((c) => [c.d.id, c.blob])); } catch (er) { console.warn("pin pdf", er); }
   for (const d of list) { const ph = (await db.byIndex("photos", "by_defect", d.id)).filter((x) => x.kind !== "after").slice(0, max);
-    for (const x of ph) out.push({ blob: await photoOut(x, d), no: noOf(d), loc: M.locText(d), trade: M.tradeText(d), content: d.content || "" }); }
+    for (const x of ph) out.push({ blob: await photoOut(x, d), no: noOf(d), loc: M.locText(d), trade: M.tradeText(d), content: d.content || "" });
+    if (pins.has(d.id)) out.push({ blob: pins.get(d.id), no: noOf(d), loc: `${M.locText(d)} · 도면 위치`, trade: M.tradeText(d), content: d.content || "" }); } // 1.7.0 핀 위치 그림
   return out; }
 const ymdCompact = () => M.todayStr().replace(/-/g, "");
 /** PDF 만들고 보내기: 폰은 공유창(파일 1개), PC는 저장(다운로드) + 되면 클립보드에 파일 복사. 반환 "shared" | "saved" | null */
@@ -3782,7 +3816,7 @@ async function requestImageFor(items, vendor = null) {
 }
 async function requestImageSheet({ vendor, items }) {
   busy(true, "요청서 이미지 만드는 중…");
-  let pages = [], urls = [], jpgs = [], pngs = [], docNo = "", text = ""; const photosAll = new Map();
+  let pages = [], urls = [], jpgs = [], pngs = [], docNo = "", text = ""; const photosAll = new Map(); let pinInfo = { n: 0, missing: 0, blobs: [], files: [] }, nRep = 0;
   try {
     const R = await import("./reqimg.js");
     const { no, today } = nextDocNo(); docNo = no;
@@ -3795,13 +3829,16 @@ async function requestImageSheet({ vendor, items }) {
     const SI = await import("./sendimg.js");
     pages = await SI.renderVendorPages({ project: P(), vendor, items, photos, today, locText: M.locText, tradeText: M.tradeText, uiStatus: M.uiStatus });
     pngs = await Promise.all(pages.map((pg) => SI.toPng(pg.canvas)));
+    nRep = pngs.length;
+    try { pinInfo = await pinPagesFor(items); } catch (er) { console.warn("pin pages", er); }
+    pngs = [...pngs, ...pinInfo.blobs]; // 1.7.0 표 뒤에 하자별 도면 위치 이미지
     jpgs = pngs;
     urls = pngs.map((b) => URL.createObjectURL(b));
     text = `${P()?.name || ""} · ${vendor?.name || "업체 미지정"} · ${items.length}건 하자 조치 요청 (${docNo})`;
   } catch (e) { busy(false); console.error(e); return toast("요청서 이미지를 만들지 못했어요: " + (e.message || e)); }
   busy(false);
-  const files = pngs.map((b, i) => new File([b], `조치요청_${(vendor?.name || "업체").replace(/\s+/g, "")}_${docNo}${pngs.length > 1 ? "_" + (i + 1) : ""}.png`, { type: "image/png" }));
-  window.__reqImg = { docNo, n: pages.length, sizes: pages.map((p) => [p.w, p.h]), jpg: jpgs.map((b) => b.size), text, items: items.map((d) => d.id) };
+  const files = pngs.map((b, i) => i >= nRep ? pinInfo.files[i - nRep] : new File([b], `조치요청_${(vendor?.name || "업체").replace(/\s+/g, "")}_${docNo}${nRep > 1 ? "_" + (i + 1) : ""}.png`, { type: "image/png" }));
+  window.__reqImg = { docNo, n: pages.length, pinN: pinInfo.n, pinFiles: pinInfo.files.map((f) => f.name), pinMissing: pinInfo.missing, sizes: pages.map((p) => [p.w, p.h]), jpg: jpgs.map((b) => b.size), text, items: items.map((d) => d.id) };
   const mobile = isMobileDevice(); const canFiles = canShareFiles(files); const canClip = !!(window.ClipboardItem && navigator.clipboard?.write);
   const vps = M.vendorPhones(vendor);
   const hasPh = [...photosAll.values()].some((l) => l.length);
@@ -3809,7 +3846,8 @@ async function requestImageSheet({ vendor, items }) {
   const btnCopy = canClip ? `<button type="button" class="btn ${mobile ? "" : "btn-kakao"} btn-lg" data-r="copy" data-i="0">이미지 복사${mobile ? "" : " <small>카톡 PC에 Ctrl+V</small>"}</button>` : "";
   const s = openSheet({ title: `업체에 보내기 · ${vendor?.name || "업체 미지정"} ${items.length}건`, full: true, cls: "req-sheet",
     html: `<p class="help small">${pages.length > 1 ? `${pages.length}장으로 나눴어요. ` : ""}표(번호·위치·공종·내용·상태)와 같은 번호의 참고 사진입니다.</p>
-      <div class="req-prev" id="req-prev">${urls.map((u, i) => `<figure><img src="${u}" alt="조치 요청 이미지 ${i + 1}">${pages.length > 1 && canClip ? `<button type="button" class="btn btn-sm" data-r="copy" data-i="${i}">${i + 1}장 복사</button>` : ""}</figure>`).join("")}</div>
+      ${pinInfo.n ? `<p class="help small pin-note">📍 도면에 핀을 찍은 <b>${n(pinInfo.n)}건</b>은 핀 위치 그림(${n(pinInfo.blobs.length)}장)을 표 뒤에 함께 보내요.${pinInfo.missing ? ` 도면 그림이 이 기기에 없는 ${n(pinInfo.missing)}건은 뺐어요.` : ""}</p>` : pinInfo.missing ? `<p class="help small pin-note">📍 핀이 있는 ${n(pinInfo.missing)}건은 도면 그림이 이 기기에 없어 위치 그림을 만들지 못했어요(도면을 한 번 열어 받아 주세요).</p>` : ""}
+      <div class="req-prev" id="req-prev">${urls.map((u, i) => `<figure class="${i >= nRep ? "pin-fig" : ""}"><img src="${u}" alt="${i >= nRep ? "도면 위치 이미지 " + (i - nRep + 1) : "조치 요청 이미지 " + (i + 1)}">${pngs.length > 1 && canClip ? `<button type="button" class="btn btn-sm" data-r="copy" data-i="${i}">${i >= nRep ? "도면 위치 복사" : `${i + 1}장 복사`}</button>` : ""}</figure>`).join("")}</div>
       <div class="send-grid main-fmt">${mobile ? btnShare + btnCopy : btnCopy + btnShare}
         <button type="button" class="btn btn-lg" data-r="save">이미지 저장 (PNG)</button></div>
       <p class="help small">${mobile ? "공유창에서 <b>카카오톡</b>을 고르면 이미지가 첨부돼요." : "PC: ‘이미지 복사’ 후 카카오톡 대화방에 Ctrl+V, 안 되면 저장 후 끌어다 놓으세요."}</p>
@@ -3836,7 +3874,7 @@ async function requestImageSheet({ vendor, items }) {
       const i = Number(b.dataset.i || 0);
       try { await navigator.clipboard.write([new ClipboardItem({ "image/png": pngs[i] })]); window.__reqImg.copied = i + 1; }
       catch (er) { console.warn(er); return toast("이미지 복사가 막혔어요 — ‘이미지 저장’ 후 첨부해 주세요"); }
-      return toast(`${pages.length > 1 ? `${i + 1}장 ` : ""}이미지를 복사했어요 — 카카오톡 대화방에 붙여넣기(Ctrl+V)`, { ms: 8000, action: "보냄으로 표시", onAction: () => done("요청서 이미지(복사)") });
+      return toast(`${pngs.length > 1 ? `${i + 1}장 ` : ""}이미지를 복사했어요 — 카카오톡 대화방에 붙여넣기(Ctrl+V)`, { ms: 8000, action: "보냄으로 표시", onAction: () => done("요청서 이미지(복사)") });
     }
     if (k === "save") { save(); return toast("이미지를 저장했어요", { ms: 6000, action: "보냄으로 표시", onAction: () => done("요청서 이미지(저장)") }); }
     if (k === "text") return toast((await copyText(text)) ? "문구를 복사했어요" : "복사 실패");
@@ -5563,6 +5601,10 @@ const vendorHooks = {
   defects: () => S.defects, locText: (d) => M.locText(d), tradeText: (d) => M.tradeText(d),
   beforeMap: async (bd) => { const m = new Map(); for (const d of S.defects) if (d.projectId === bd.projectId && d.vendorId === bd.vendorId && d.status !== "확인완료") m.set(d.id, (await db.byIndex("photos", "by_defect", d.id)).filter((x) => x.kind !== "after").sort((a, b) => (a.at < b.at ? -1 : 1)).map((x) => x.id)); return m; },
   photoBlob: async (pid) => { const ph = await db.get("photos", pid); return ph ? ph.thumb || ph.blob : null; },
+  /* 1.7.0 업체 링크에 도면 위치 그림 한 장(vp 문서, 기존 규칙 그대로). id에 핀·도면 표식이 들어 있어 핀이 바뀌면 새로 올림 */
+  pinId: (d) => { if (!hasPinPlan(d)) return ""; const pl = S.plans.find((x) => x.id === d.pin.planId); return `pin~${d.id}~${pinSig(d, pl)}`; },
+  pinBlob: async (defectId) => { const d = S.defects.find((x) => x.id === defectId); if (!d || !hasPinPlan(d)) return null;
+    for (const q of [0.82, 0.65, 0.5]) { const { cards } = await pinCardsFor([d], { noOf: () => "", type: "image/jpeg", q }); const b = cards[0]?.blob; if (!b) return null; if (b.size < 800_000) return b; } return null; },
   ingest: async (r) => {
     const d = S.defects.find((x) => x.id === r.defectId); if (!d) return false; if (d.vendorId !== r.vendorId || d.projectId !== r.projectId) return true;
     if (d.waitReport === r.id) return true;
@@ -5685,10 +5727,13 @@ ROUTES.vwork = async () => {
       <p class="cw-m">${esc([it.trade, it.type].filter(Boolean).join(" · "))} ${esc(it.content)}${it.due ? ` · 기한 ${esc(it.due)}` : ""}</p>
       ${it.st === "rework" && it.reason ? `<p class="vw-reason">↩ 재작업 사유: <b>${esc(it.reason)}</b></p>` : ""}
       ${it.ph?.length ? `<div class="vw-ph">${it.ph.map((pid) => `<img class="vw-b" data-pid="${esc(pid)}" alt="조치 전">`).join("")}</div>` : ""}
+      ${it.pin ? `<div class="vw-pinbox"><p class="vw-pincap">📍 도면에서의 위치 <small>(누르면 크게)</small></p><img class="vw-pin" data-pid="${esc(it.pin)}" alt="도면 위치"></div>` : ""}
       ${it.st === "todo" || it.st === "rework" ? `<button type="button" class="btn btn-primary btn-block" data-vdone="${esc(it.id)}">✓ 조치 완료 올리기</button>` : it.st === "wait" ? `<p class="help">관리자 확인을 기다리고 있어요.</p>` : ""}
     </article>`).join("") : `<div class="card empty-card"><p>우리 업체로 지정된 하자가 없어요.</p></div>`}
     <button type="button" class="btn btn-ghost btn-block" id="vw-out">이 현장 참여 그만하기</button></div>`;
   for (const im of $$(".vw-b", view())) VT.beforePhoto(im.dataset.pid).then((b) => { if (b && im.isConnected) { const u = URL.createObjectURL(b); urls.push(u); im.src = u; } }).catch(() => {});
+  for (const im of $$(".vw-pin", view())) { VT.beforePhoto(im.dataset.pid).then((b) => { if (b && im.isConnected) { const u = URL.createObjectURL(b); urls.push(u); im.src = u; } }).catch(() => {});
+    im.addEventListener("click", () => { if (!im.src) return; const z = openSheet({ title: "도면 위치", full: true, cls: "vw-pinsheet", html: `<img class="vw-pin" alt="도면 위치" src="${im.src}">` }); z.onClose = () => {}; }); }
   $("#vw-out").addEventListener("click", async () => { if (!(await ask("이 현장 참여를 그만할까요? 다시 하려면 새 링크가 필요해요.", { ok: "그만하기", danger: true }))) return; await VT.leaveVendor(); replace("#/home"); });
   $$("[data-vdone]", view()).forEach((b) => b.addEventListener("click", () => vendorDoneSheet(rows.find((r) => r.id === b.dataset.vdone))));
 };
@@ -5730,6 +5775,6 @@ async function main() {
   initSync();
   setTimeout(() => autoMergeTrades().catch((e) => console.warn(e)), 1500);
   setTimeout(() => autoMergeTypes().catch((e) => console.warn(e)), 2600);
-  window.__hs = { S, M, db, Pro, go, replace, UPD, APP_VERSION, Sync, EZ, VT, isSimple, openTeamInviteSheet, removePhoto, thumbUrl, makeThumb, compressImage, PHOTO_MAX, THUMB_MAX, selMore, listMore: (o) => { const m = $("#list-menu"); if (!m) return; const on = o === undefined ? m.hidden : !!o; m.hidden = !on; $("#btn-listmore")?.setAttribute("aria-expanded", String(on)); } }; // 테스트·디버그용
+  window.__hs = { requestImageFor, requestImageSheet, pdfPhotos, printRequest, photosSendSheet, sendSheet, pinCardsFor, pinPagesFor, hasPinPlan, vendorHooks, S, M, db, Pro, go, replace, UPD, APP_VERSION, Sync, EZ, VT, isSimple, openTeamInviteSheet, removePhoto, thumbUrl, makeThumb, compressImage, PHOTO_MAX, THUMB_MAX, selMore, listMore: (o) => { const m = $("#list-menu"); if (!m) return; const on = o === undefined ? m.hidden : !!o; m.hidden = !on; $("#btn-listmore")?.setAttribute("aria-expanded", String(on)); } }; // 테스트·디버그용
 }
 main();

@@ -41,8 +41,10 @@ export function toCsv(list, ctx) {
 }
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 /** 요청서 HTML (사진은 objectURL) */
-export function requestDocHtml({ project, vendor, items, photoUrls, watermark, issuer = "", today }) {
-  const rows = [...items].sort(sortDefects).map((d, i) => {
+export function requestDocHtml({ project, vendor, items, photoUrls, pinUrls = new Map(), watermark, issuer = "", today }) {
+  const sorted = [...items].sort(sortDefects);
+  const pins = sorted.map((d, i) => (pinUrls.get(d.id) ? `<figure class="pinfig"><figcaption>No.${i + 1} ${esc(locText(d))} · 도면 위치</figcaption><img src="${pinUrls.get(d.id)}" alt="도면 위치 No.${i + 1}"></figure>` : "")).join("");
+  const rows = sorted.map((d, i) => {
     const ph = (photoUrls.get(d.id) || []).slice(0, 2).map((u) => `<img src="${u}" alt="">`).join("");
     return `<tr><td class="c">${i + 1}</td><td>${esc(locText(d))}</td><td>${esc(tradeText(d))}<br><small>${esc(d.type || "")}</small></td>
       <td>${esc(d.content || "")}${d.severity === "긴급" ? ' <b class="urg">긴급</b>' : ""}${hasSteps(d) ? `<br><small class="steps">공정 ${esc(stepProgress(d))}: ${d.steps.map((s) => (s.status === "완료" ? `<s>${esc(s.trade)}</s>` : vendor && s.vendorId === vendor.id ? `<b>${esc(s.trade)}</b>` : esc(s.trade))).join(" → ")}</small>` : ""}</td><td class="c">${esc(d.due || "")}</td><td class="ph">${ph}</td><td class="sig"></td></tr>`;
@@ -54,6 +56,7 @@ export function requestDocHtml({ project, vendor, items, photoUrls, watermark, i
     <tr><th>업체</th><td>${esc(vendor?.name || "업체 미지정")}</td><th>담당자·연락처</th><td>${esc(contactsText(vendor)).replace(/; /g, "<br>")}</td></tr>
     <tr><th>건수</th><td>${items.length}건</td><th>요청자</th><td>${esc(issuer)}</td></tr></table>
     <table class="lst"><thead><tr><th>No</th><th>위치</th><th>공종/유형</th><th>내용</th><th>기한</th><th>조치 전 사진</th><th>조치 확인</th></tr></thead><tbody>${rows}</tbody></table>
+    ${pins ? `<h2 class="pinh">도면 위치 (핀)</h2><div class="pins">${pins}</div>` : ""}
     <p class="foot">위 하자를 조치 기한 내 보수하고 조치 후 사진을 회신해 주시기 바랍니다.</p>
   </div>`;
 }

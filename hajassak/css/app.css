@@ -202,6 +202,7 @@ body.sheet-open{overflow:hidden}
   .doc .hd th{background:#eee;width:14%}.doc .lst th{background:#eee;font-size:10pt}.doc .c{text-align:center}
   .doc .ph img{width:28mm;height:28mm;object-fit:cover;margin:1px}.doc .sig{width:18mm}.doc .urg{color:#b00}
   .doc tr{page-break-inside:avoid}.doc .foot{font-size:10pt}
+  .doc .pinh{font-size:12pt;margin:10px 0 4px}.doc .pins{display:flex;flex-wrap:wrap;gap:6mm}.doc .pinfig{margin:0;width:88mm;page-break-inside:avoid;break-inside:avoid}.doc .pinfig img{width:100%;display:block;border:1px solid #444}.doc .pinfig figcaption{font-size:9pt;margin-bottom:1mm}
   .wm{position:fixed;top:40%;left:0;right:0;text-align:center;font-size:56pt;color:#0001;transform:rotate(-24deg);pointer-events:none}
   @page{size:A4;margin:12mm}
 }
@@ -958,3 +959,7 @@ form.search .tg-fav{padding:6px 8px;font-size:12px;min-height:36px;min-width:36p
 #bk-grid .hc.on{background:var(--brand);border-color:var(--brand);color:#fff}
 .bk-acts{margin:6px 0}
 .chk.bk-savetpl{display:flex;align-items:center;gap:8px;margin:8px 0;font-size:14px}
+
+/* 1.7.0 도면 위치 그림 */
+.srow-pin{font-size:.85em}.pin-note{margin:2px 0 6px;color:#0f766e}.req-prev .pin-fig img{border:2px solid #fca5a5}.sel-pin{margin:2px 0 6px}
+.vw-pinbox{margin-top:8px}.vw-pin{width:100%;display:block;border:1px solid #d1d5db;border-radius:8px;background:#fff}.vw-pin:not([src]){display:none}.vw-pincap{font-size:.8rem;color:#4b5563;margin:2px 0}

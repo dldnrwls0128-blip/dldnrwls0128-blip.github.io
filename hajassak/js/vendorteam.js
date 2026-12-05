@@ -25,9 +25,9 @@ export function inviteState(inv, now = Date.now()) {
 }
 export const INVITE_KO = { active: "참여 전", used: "참여 중", revoked: "해제됨", expired: "기한 지남", missing: "없음" };
 /** 업체에게 보낼 하자 목록: 그 현장·그 업체 몫, 확인완료 제외. 본문은 짧게(현장 설정·다른 업체 정보 없음) */
-export function queueItems(defects, { vendorId, projectId }, { locText = (d) => d.loc || "", tradeText = (d) => d.trade || "", beforeIds = () => [] } = {}) {
+export function queueItems(defects, { vendorId, projectId }, { locText = (d) => d.loc || "", tradeText = (d) => d.trade || "", beforeIds = () => [], pinId = () => "" } = {}) {
   return (defects || []).filter((d) => d.projectId === projectId && d.vendorId === vendorId && d.status !== "확인완료" && !d._del)
-    .map((d) => ({ id: d.id, loc: String(locText(d) || "").slice(0, 80), trade: String(tradeText(d) || "").slice(0, 60), type: String(d.type || "").slice(0, 40), content: String(d.content || "").slice(0, 300), status: d.status, due: d.due || "", rework: d.status === "재접수" ? String(d.reworkReason || "").slice(0, 300) : "", wait: d.status === "조치완료", ph: beforeIds(d).slice(0, 2) }))
+    .map((d) => ({ id: d.id, loc: String(locText(d) || "").slice(0, 80), trade: String(tradeText(d) || "").slice(0, 60), type: String(d.type || "").slice(0, 40), content: String(d.content || "").slice(0, 300), status: d.status, due: d.due || "", rework: d.status === "재접수" ? String(d.reworkReason || "").slice(0, 300) : "", wait: d.status === "조치완료", ph: beforeIds(d).slice(0, 2), ...(pinId(d) ? { pin: String(pinId(d)) } : {}) }))
     .sort((a, b) => (a.rework ? 0 : 1) - (b.rework ? 0 : 1) || String(a.loc).localeCompare(String(b.loc), "ko", { numeric: true }));
 }
 /** 목록을 문서 크기 한도 안으로 나눔 */
@@ -161,6 +161,15 @@ export async function publishAll() {
       const bytes = F.Bytes.fromUint8Array(new Uint8Array(await blob.arrayBuffer()));
       await F.setDoc(wsDoc(wsId, "vp", pid), { vendorId: bd.vendorId, projectId: bd.projectId, defectId: it.id, b: bytes, t: blob.type || "image/jpeg" });
       done.add(pid); writes++;
+    }
+    /* 1.7.0 도면 위치 그림(하자당 1장, vp 문서) — 같은 id면 다시 올리지 않음 */
+    for (const it of items) {
+      if (!it.pin || done.has(it.pin)) continue;
+      let blob = null; try { blob = await MG.hooks.pinBlob?.(it.id); } catch (e) { console.warn("[vendor] pin", e); }
+      if (!blob) continue;
+      const bytes = F.Bytes.fromUint8Array(new Uint8Array(await blob.arrayBuffer()));
+      await F.setDoc(wsDoc(wsId, "vp", it.pin), { vendorId: bd.vendorId, projectId: bd.projectId, defectId: it.id, b: bytes, t: blob.type || "image/jpeg" });
+      done.add(it.pin); writes++;
     }
   }
   return writes;
