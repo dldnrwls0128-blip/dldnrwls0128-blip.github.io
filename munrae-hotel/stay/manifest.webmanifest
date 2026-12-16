@@ -1,0 +1,23 @@
+{
+  "id": "/munrae-hotel/stay/",
+  "name": "THE ARTE MULLAE 객실 서비스",
+  "short_name": "THE ARTE",
+  "description": "호텔 디 아르떼 문래 객실 서비스. QR로 객실 화면을 엽니다.",
+  "start_url": "/munrae-hotel/stay/",
+  "scope": "/munrae-hotel/stay/",
+  "display": "standalone",
+  "display_override": ["standalone", "browser"],
+  "background_color": "#1a120e",
+  "theme_color": "#1a120e",
+  "lang": "ko",
+  "orientation": "any",
+  "icons": [
+    { "src": "/munrae-hotel/stay/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/munrae-hotel/stay/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/munrae-hotel/stay/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "객실 입장", "url": "/munrae-hotel/stay/#/" },
+    { "name": "프런트", "url": "/munrae-hotel/stay/#/front" }
+  ]
+}
