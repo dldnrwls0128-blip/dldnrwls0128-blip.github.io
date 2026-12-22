@@ -2,7 +2,7 @@
 import * as db from "./db.js";
 import * as M from "./model.js";
 import { $, $$, esc, n, toast, busy, initNav, go, replace, back, rerender, navDepth, navKind, pushLayer, closeLayer, unwind, openSheet, ask, prompt2, choose, pickFile } from "./ui.js";
-import { compressImage, downloadBlob, shareOrDownload, stampBlob, drawStamp, makeThumb, PHOTO_MAX, THUMB_MAX } from "./photo.js";
+import { compressImage, downloadBlob, shareOrDownload, stampBlob, drawStamp, makeThumb, rotateBlob90, PHOTO_MAX, THUMB_MAX } from "./photo.js";
 import { shareKakao, shareGeneric, isMobileDevice, isAndroid, copyText, contactPickerSupported, contactPickerInfo, pickContacts, canShareFiles } from "./share.js";
 import * as Pro from "./pro.js";
 import { speechSupported, startDictation } from "./speech.js";
@@ -3115,7 +3115,7 @@ function photoViewer(photos, id, onChange, d = null) {
   let i = Math.max(0, photos.findIndex((p) => p.id === id)); let url = "";
   const canDel = !isViewerNow();
   const s = openSheet({ title: "사진", full: true, cls: "viewer", html: `<div class="pv"><img id="pv-img" alt="사진"></div><div class="pv-nav"><button type="button" class="btn" data-n="-1">‹ 이전</button><span id="pv-i"></span><button type="button" class="btn" data-n="1">다음 ›</button></div>`,
-    footer: `<button type="button" class="btn" data-a="share">공유</button>${canDel ? `<button type="button" class="btn btn-danger pv-del" data-a="del">🗑 삭제</button>` : ""}` });
+    footer: `<button type="button" class="btn" data-a="share">공유</button>${canDel ? `<button type="button" class="btn" data-a="rot" aria-label="오른쪽으로 90도 회전">↻ 회전</button><button type="button" class="btn btn-danger pv-del" data-a="del">🗑 삭제</button>` : ""}` });
   let tok = 0;
   const show = async () => { const my = ++tok; if (url) URL.revokeObjectURL(url);
     url = await showFullPhoto($("#pv-img", s.el), photos[i], d); if (my !== tok) return;
@@ -3123,6 +3123,16 @@ function photoViewer(photos, id, onChange, d = null) {
   show();
   $$("[data-n]", s.el).forEach((b) => b.addEventListener("click", () => { i = (i + Number(b.dataset.n) + photos.length) % photos.length; show(); }));
   $("[data-a=share]", s.el).addEventListener("click", () => (async () => shareOrDownload(d ? await photoOut(photos[i], d) : photos[i].blob, `하자사진_${i + 1}.jpg`))());
+  // 1.7.2 사진 보기에서 90° 회전해 저장(원본·썸네일 크기 갱신, db.put이 동기화 표시를 갱신)
+  $("[data-a=rot]", s.el)?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget; const ph = photos[i]; if (!ph?.blob || btn.disabled) return; btn.disabled = true;
+    try {
+      const r = await rotateBlob90(ph.blob, 1); const t = await makeThumb(r.blob);
+      ph.blob = r.blob; ph.thumb = t.blob; ph.w = r.w; ph.h = r.h;
+      await db.put("photos", ph); await show(); onChange?.();
+    } catch (err) { toast(err.message || "사진을 돌리지 못했어요"); }
+    btn.disabled = false;
+  });
   $("[data-a=del]", s.el)?.addEventListener("click", async () => {
     const ph = photos[i]; if (!(await removePhoto(ph, d))) return;
     photos.splice(i, 1); if (!photos.length) { await s.close(); onChange?.(); return; }

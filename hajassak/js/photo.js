@@ -94,3 +94,12 @@ export async function shareOrDownload(blob, filename, title = "") {
   } catch (e) { if (e?.name === "AbortError") return "cancel"; }
   downloadBlob(blob, filename); return "downloaded";
 }
+
+/** 1.7.2 저장된 사진을 90° 돌린 새 Blob(dir: 1 오른쪽, -1 왼쪽). 사진 보기 화면의 회전 버튼에서 씀 */
+export async function rotateBlob90(blob, dir = 1, quality = 0.9) {
+  const im = await decode(blob);
+  const c = document.createElement("canvas"); c.width = im.h; c.height = im.w;
+  const ctx = c.getContext("2d"); ctx.translate(c.width / 2, c.height / 2); ctx.rotate((dir < 0 ? -90 : 90) * Math.PI / 180);
+  ctx.drawImage(im.src, -im.w / 2, -im.h / 2, im.w, im.h); im.close();
+  return { blob: await toBlob(c, quality), w: c.width, h: c.height };
+}

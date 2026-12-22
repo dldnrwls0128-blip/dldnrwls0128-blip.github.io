@@ -7,11 +7,23 @@ import { pushLayer, closeLayer } from "./ui.js";
 
 let active = null; // 한 번에 하나만
 
-/** 카메라 스트림: 후면 1920×1080 → 후면 → 아무 카메라 순서로 시도 */
+/** 1.7.2 화면 방향. 안드로이드 크롬은 세로로 들면 카메라 프레임도 세로(가로·세로 길이를 바꿔서)로 준다.
+ *  그래서 요청 크기도 화면 방향에 맞춘다: 세로 화면 → 1080×1920, 가로 화면 → 1920×1080. */
+function screenPortrait() {
+  const t = screen.orientation?.type;
+  if (t) return t.startsWith("portrait");
+  return window.innerHeight >= window.innerWidth;
+}
+function screenAngle() {
+  const a = screen.orientation?.angle ?? (typeof window.orientation === "number" ? window.orientation : 0);
+  return ((Number(a) % 360) + 360) % 360;
+}
 async function openStream() {
   const md = navigator.mediaDevices;
+  const port = screenPortrait();
+  const big = { ideal: 1920 }, small = { ideal: 1080 };
   const tries = [
-    { video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false },
+    { video: { facingMode: { ideal: "environment" }, width: port ? small : big, height: port ? big : small }, audio: false },
     { video: { facingMode: "environment" }, audio: false },
     { video: true, audio: false },
   ];
@@ -20,11 +32,30 @@ async function openStream() {
     try { return await md.getUserMedia(c); }
     catch (e) {
       last = e;
-      // 권한 거부·보안 차단은 다시 시도해도 같으므로 바로 안내
       if (e && ["NotAllowedError", "PermissionDeniedError", "SecurityError"].includes(e.name)) throw e;
     }
   }
   throw last || new Error("camera");
+}
+/** 1.7.2 방향 보정: 프레임 방향(가로/세로)이 화면 방향과 다를 때만 90° 돌려 화면과 같은 방향으로 만든다.
+ *  프레임이 이미 화면과 같은 방향이면 그대로 둔다.
+ *  돌리는 쪽: 화면 각도 0·90 → 시계 방향, 180·270 → 반시계 방향. */
+export function frameRotation(vw, vh, portrait = screenPortrait(), angle = screenAngle()) {
+  if (!vw || !vh || vw === vh) return 0;
+  const framePortrait = vh > vw;
+  if (framePortrait === portrait) return 0;
+  return angle === 180 || angle === 270 ? 270 : 90;
+}
+function drawFrame(video, rot) {
+  const vw = video.videoWidth, vh = video.videoHeight;
+  const c = document.createElement("canvas");
+  if (!rot) { c.width = vw; c.height = vh; c.getContext("2d").drawImage(video, 0, 0, vw, vh); return c; }
+  c.width = vh; c.height = vw;
+  const ctx = c.getContext("2d");
+  ctx.translate(c.width / 2, c.height / 2);
+  ctx.rotate((rot * Math.PI) / 180);
+  ctx.drawImage(video, -vw / 2, -vh / 2, vw, vh);
+  return c;
 }
 const stopStream = (s) => { try { s?.getTracks().forEach((t) => { try { t.stop(); } catch {} }); } catch {} };
 
@@ -98,16 +129,71 @@ export function openInAppCamera() {
     const shot = async () => {
       if (st.busy || !st.stream || !video.videoWidth) return; st.busy = true; shutter.disabled = true;
       try {
-        const c = document.createElement("canvas"); c.width = video.videoWidth; c.height = video.videoHeight;
-        c.getContext("2d").drawImage(video, 0, 0, c.width, c.height);
+        const c = drawFrame(video, frameRotation(video.videoWidth, video.videoHeight));
         release(); // 찍은 뒤 바로 카메라 해제
         const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.92));
         c.width = c.height = 0;
         if (!blob) throw new Error("사진을 만들지 못했어요");
-        const f = new File([blob], `camera_${Date.now()}.jpg`, { type: "image/jpeg", lastModified: Date.now() });
-        finish([f]);
+        review(blob); // 찍은 사진 확인: 방향이 어긋나면 여기서 돌릴 수 있음
       } catch (e) { st.busy = false; showMsg(e); }
     };
+    /* 1.7.2 촬영 확인 화면: 미리보기 + 회전 + 다시 찍기 + 사용. ‘사용’ 전에는 저장하지 않는다. */
+    let shotBlob = null, shotRot = 0, shotUrl = "";
+    const reviewEl = document.createElement("div");
+    reviewEl.className = "icam-review"; reviewEl.hidden = true;
+    reviewEl.innerHTML = `<img class="icam-rv-img" alt="찍은 사진">
+      <div class="icam-rv-bar">
+        <button type="button" class="icam-rv-rot" data-r="ccw" aria-label="왼쪽으로 90도 회전">↺</button>
+        <button type="button" class="icam-rv-again" data-r="again">다시 찍기</button>
+        <button type="button" class="icam-rv-use" data-r="use">✓ 사용</button>
+        <button type="button" class="icam-rv-rot" data-r="cw" aria-label="오른쪽으로 90도 회전">↻</button>
+      </div>`;
+    el.appendChild(reviewEl);
+    const rvImg = reviewEl.querySelector("img");
+    const showReview = () => {
+      if (shotUrl) URL.revokeObjectURL(shotUrl);
+      shotUrl = URL.createObjectURL(shotBlob); rvImg.src = shotUrl;
+      let k = 1;
+      if (shotRot % 180 !== 0) { // 90° 돌리면 미리보기가 화면 밖으로 넘치지 않게 줄임
+        const bw = reviewEl.clientWidth, bh = rvImg.clientHeight || reviewEl.clientHeight, nw = rvImg.naturalWidth || 1, nh = rvImg.naturalHeight || 1;
+        const fit = Math.min(bw / nw, bh / nh), fitT = Math.min(bw / nh, bh / nw);
+        k = fit ? Math.min(1, fitT / fit) : 1;
+      }
+      rvImg.style.transform = "rotate(" + shotRot + "deg) scale(" + k.toFixed(3) + ")";
+    };
+    const review = (blob) => {
+      shotBlob = blob; shotRot = 0; st.busy = false;
+      el.classList.add("icam-reviewing"); reviewEl.hidden = false; showReview();
+    };
+    const rotateBlob = async (blob, deg) => {
+      if (!deg) return blob;
+      const bmp = await createImageBitmap(blob);
+      const swap = deg % 180 !== 0;
+      const c = document.createElement("canvas"); c.width = swap ? bmp.height : bmp.width; c.height = swap ? bmp.width : bmp.height;
+      const ctx = c.getContext("2d"); ctx.translate(c.width / 2, c.height / 2); ctx.rotate((deg * Math.PI) / 180);
+      ctx.drawImage(bmp, -bmp.width / 2, -bmp.height / 2); bmp.close?.();
+      const out = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.92)); c.width = c.height = 0;
+      return out || blob;
+    };
+    reviewEl.addEventListener("click", async (ev) => {
+      const b = ev.target.closest("[data-r]"); if (!b || !shotBlob || st.done) return;
+      const a = b.dataset.r;
+      if (a === "ccw") { shotRot = (shotRot + 270) % 360; showReview(); }
+      else if (a === "cw") { shotRot = (shotRot + 90) % 360; showReview(); }
+      else if (a === "again") {
+        reviewEl.hidden = true; el.classList.remove("icam-reviewing"); shotBlob = null;
+        if (shotUrl) { URL.revokeObjectURL(shotUrl); shotUrl = ""; }
+        if (!st.done) start();
+      } else if (a === "use") {
+        b.disabled = true;
+        try {
+          const out = await rotateBlob(shotBlob, shotRot);
+          if (shotUrl) { URL.revokeObjectURL(shotUrl); shotUrl = ""; }
+          finish([new File([out], "camera_" + Date.now() + ".jpg", { type: "image/jpeg", lastModified: Date.now() })]);
+        } catch { b.disabled = false; }
+      }
+    });
+
     // 앨범: 누른 순간(사용자 동작 안)에서 바로 파일 선택을 연다. 히스토리를 먼저 걷어 내면 브라우저가 파일 창을 막을 수 있음.
     // capture 속성 없음 → 외부 카메라 앱을 부르지 않고 갤러리/파일만.
     const album = () => {

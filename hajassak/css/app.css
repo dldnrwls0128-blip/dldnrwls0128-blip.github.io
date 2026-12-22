@@ -984,3 +984,12 @@ body.icam-open{overflow:hidden}
 .icam-shutter:active span{background:#d1d5db}
 .icam-shutter:disabled{opacity:.35}
 .icam-err .icam-shutter{visibility:hidden}
+/* ===== 1.7.2 앱 안 카메라: 촬영 확인·회전 ===== */
+.icam-review{position:absolute;inset:0;z-index:3;background:#000;display:flex;flex-direction:column}
+.icam-review[hidden]{display:none}
+.icam-rv-img{flex:1;min-height:0;width:100%;object-fit:contain;transition:transform .15s}
+.icam-rv-img.turned{transform-origin:center}
+.icam-rv-bar{display:flex;align-items:center;justify-content:space-around;gap:8px;padding:16px 12px calc(20px + env(safe-area-inset-bottom,0));background:#000}
+.icam-rv-bar button{min-height:56px;border:0;border-radius:14px;color:#fff;font-size:16px;font-weight:700;padding:0 16px;background:#ffffff26}
+.icam-rv-rot{width:60px;font-size:28px!important;padding:0!important}
+.icam-rv-use{background:#16a34a!important;min-width:110px}
