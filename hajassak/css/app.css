@@ -995,3 +995,9 @@ body.icam-open{overflow:hidden}
 .icam-rv-use{background:#16a34a!important;min-width:110px}
 /* 1.7.3 확인 화면 작은 진단 표시(촬영 방식·크기) */
 .icam-rv-dbg{position:absolute;left:6px;top:calc(4px + env(safe-area-inset-top,0));z-index:4;font-size:10px;line-height:1.2;color:#fff;opacity:.45;pointer-events:none;font-weight:400}
+
+/* ===== 1.7.4 하자번호(DT #) 뱃지 ===== */
+.dtno{display:inline-flex;align-items:center;gap:3px;flex:0 1 auto;max-width:100%;min-width:0;padding:0 7px;border-radius:6px;border:1px solid #c7d2fe;background:#eef2ff;color:#3730a3;font-size:12px;font-weight:700;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+button.dtno{font-family:inherit;cursor:pointer;min-height:26px;padding:1px 9px;font-size:13px}
+.item-hd .row{flex-wrap:wrap}
+.dc-bot .dtno{align-self:center}

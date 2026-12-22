@@ -215,6 +215,12 @@ export function facetMatch(d, k, v) {
 let PHOTO_N = () => ({ before: 1, after: 1 }); export const setPhotoCounter = (fn) => { PHOTO_N = fn || (() => ({ before: 1, after: 1 })); };
 /** 사진 없음: 조치 전 사진이 없음(none) · 조치 후 사진이 없음(noafter: 조치완료·확인완료인데 후 사진 없음) */
 export const photoMissing = (d, kind = "none") => { const c = PHOTO_N(d) || { before: 0, after: 0 }; return kind === "noafter" ? DONE_STATUSES.has(d.status) && !c.after : !c.before; };
+/** 1.7.4 하자번호 검색: "698885" · "#698885" · "DT 698885" · "DT #698885" → d.extId 포함 여부 */
+export function extIdMatch(d, text) {
+  const x = String(d?.extId ?? "").trim().toLowerCase(); if (!x) return false;
+  const q = String(text || "").trim().toLowerCase().replace(/^dt\s*#?\s*|^#\s*/, "").trim();
+  return !!q && x.includes(q);
+}
 export function applyFilter(list, f = {}, ctx = {}) {
   const today = todayStr();
   const text = (f.text || "").trim().toLowerCase();
@@ -237,7 +243,7 @@ export function applyFilter(list, f = {}, ctx = {}) {
     if (f.to && localDay(d.createdAt) > f.to) return false;
     if (text) {
       const hay = `${d.dong} ${d.ho} ${d.floor ? floorLabel(d.floor) : ""} ${d.common || ""} ${d.locEtc || ""} ${d.room} ${d.part} ${d.trade} ${d.subTrade} ${(d.steps || []).map((x) => x.trade).join(" ")} ${d.type} ${d.content} ${ctx.vendorName?.(d) || ""} ${d.memo || ""}`.toLowerCase();
-      if (!hay.includes(text)) return false;
+      if (!hay.includes(text) && !extIdMatch(d, text)) return false;
     }
     return true;
   });

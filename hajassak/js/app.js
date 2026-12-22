@@ -505,6 +505,13 @@ async function addToSetSheet(ids) {
 }
 
 /* ---------- 카드 ---------- */
+/** 1.7.4 가져온 하자번호(d.extId, 예: 사전점검 순번) 뱃지. 상세에서는 누르면 번호만 복사 */
+function dtBadge(d, { copy = false } = {}) {
+  const x = String(d.extId ?? "").trim(); if (!x) return "";
+  return copy
+    ? `<button type="button" class="dtno dtno-copy" data-dtcopy="${esc(x)}" title="눌러서 번호 복사" aria-label="하자번호 DT ${esc(x)} · 눌러서 복사">DT #${esc(x)} <span aria-hidden="true">⧉</span></button>`
+    : `<span class="dtno" title="하자번호">DT #${esc(x)}</span>`;
+}
 function defectCard(d, { sel = false, photo = false, cam = true } = {}) {
   const pc = photoCount(d); const od = M.isOverdue(d); const on = sel && S.select.has(d.id);
   return `<article class="dcard ${phState(d)} ${od ? "overdue" : ""} ${sel ? "selectable" : ""} ${on ? "checked" : ""}" data-id="${d.id}" tabindex="0">
@@ -512,7 +519,7 @@ function defectCard(d, { sel = false, photo = false, cam = true } = {}) {
     ${photo ? phBlock(d) : ""}
     <div class="dc-top"><span class="dc-loc">${esc(M.locText(d) || "위치 미지정")}</span>${(() => { const nm = TABS().filter((x) => M.inTab(d, x.id)).map((x) => x.name); return nm.length ? `<span class="d-focus" title="팀과 공유하는 목록">${esc(nm.join(" · "))}</span>` : ""; })()}${pill(d.status, d)}<button type="button" class="dmore" data-more="${d.id}" aria-label="더 보기" title="목록에 담기 · 복사해서 등록 …">⋯</button></div>
     <div class="dc-mid">${sevBadge(d)}<b>${esc(M.tradeText(d) || "공종 미지정")}</b>${d.type ? ` <span class="tbadge">${esc(d.type)}</span>` : ""} ${esc(d.content || "")}</div>
-    <div class="dc-bot"><span>${esc(vName(d) || "업체 미지정")}</span>${M.hasSteps(d) ? `<span class="stp-b" title="${esc(M.stepsText(d))}">🔗 ${M.stepProgress(d)}${M.curStep(d) ? ` · ${esc(M.curStep(d).trade)}` : ""}</span>` : ""}
+    <div class="dc-bot">${dtBadge(d)}<span>${esc(vName(d) || "업체 미지정")}</span>${M.hasSteps(d) ? `<span class="stp-b" title="${esc(M.stepsText(d))}">🔗 ${M.stepProgress(d)}${M.curStep(d) ? ` · ${esc(M.curStep(d).trade)}` : ""}</span>` : ""}
       ${d.due ? `<span class="${od ? "od" : ""}">기한 ${shortDate(d.due)}${od ? " 초과" : ""}</span>` : ""}
       ${pc.before + pc.after ? `<span>📷${pc.before}${pc.after ? "/" + pc.after : ""}</span>` : ""}<span>${esc(d.category || "")}</span></div>
     ${!photo && cam && camBtn(d) ? `<div class="dc-cam">${camBtn(d)}</div>` : ""}
@@ -2834,10 +2841,10 @@ ROUTES.item = async (qq) => {
   const itPlans = matchPlans(d); if (plan && !itPlans.includes(plan)) itPlans.unshift(plan);
   const idx = M.STATUSES.indexOf(d.status);
   view().innerHTML = `
-    <section class="card item-hd ${od ? "overdue" : ""}"><div class="row">${pill(d.status)}${sevBadge(d)}<span class="tbadge">${esc(d.category || "")}</span>${od ? '<span class="od">기한초과</span>' : ""}</div>
+    <section class="card item-hd ${od ? "overdue" : ""}"><div class="row">${pill(d.status)}${sevBadge(d)}${dtBadge(d, { copy: true })}<span class="tbadge">${esc(d.category || "")}</span>${od ? '<span class="od">기한초과</span>' : ""}</div>
       <h2>${esc(M.tradeText(d))}${d.type ? ` · ${esc(d.type)}` : ""}</h2><p class="content">${esc(d.content || "")}</p>
       <dl class="kv"><dt>위치</dt><dd>${esc(M.locText(d))}</dd><dt>업체</dt><dd class="dd-v">${v ? `<a href="#/vendor?id=${v.id}">${esc(v.name)}</a>` : "미지정"}<button type="button" class="btn btn-sm btn-ghost dd-act" id="btn-move-kv" aria-label="업체 이관">🔁 이관</button></dd>
-        <dt>조치기한</dt><dd>${esc(d.due || "-")}</dd>${d.reqAt ? `<dt>요청서</dt><dd id="req-at">${esc(d.reqNo || "")} · ${fmtDT(d.reqAt)} 발송</dd>` : ""}<dt>등록</dt><dd>${fmtDT(d.createdAt)}${d.createdBy ? ` · <b class="who">${esc(d.createdBy)}</b>` : ""}${d.extId ? ` · 외부ID ${esc(d.extId)}` : ""}</dd>
+        <dt>조치기한</dt><dd>${esc(d.due || "-")}</dd>${d.reqAt ? `<dt>요청서</dt><dd id="req-at">${esc(d.reqNo || "")} · ${fmtDT(d.reqAt)} 발송</dd>` : ""}<dt>등록</dt><dd>${fmtDT(d.createdAt)}${d.createdBy ? ` · <b class="who">${esc(d.createdBy)}</b>` : ""}</dd>
          ${d.updatedBy ? `<dt>최근 수정</dt><dd id="who-upd"><b class="who">${esc(d.updatedBy)}</b> · ${fmtDT(d.updatedByAt || d.updatedAt)}</dd>` : ""}</dl></section>
     <button type="button" class="btn btn-primary btn-xl" id="btn-uitog">${M.isOpen(d) ? "조치로 바꾸기" : "미조치로 바꾸기"}</button>
     <button type="button" class="btn btn-xl" id="btn-reqimg">업체에 보내기</button>
@@ -2873,6 +2880,7 @@ ROUTES.item = async (qq) => {
   $("#btn-stany").addEventListener("click", async () => { const st = await choose("상태 선택", M.STATUSES.map((s2) => ({ label: s2, value: s2, sub: s2 === d.status ? "현재" : "" }))); if (st) changeStatus(d, st); });
   $("#btn-kakao").addEventListener("click", () => sendSheet({ items: [d], vendor: v }));
   $("#btn-uitog")?.addEventListener("click", () => toggleFromCard(d));
+  $("[data-dtcopy]", view())?.addEventListener("click", async (e) => { const x = e.currentTarget.dataset.dtcopy; (await copyText(x)) ? toast(`하자번호 ${x} 복사했어요`) : toast(`복사하지 못했어요 · 번호: ${x}`, { ms: 5000 }); });
   $("#btn-reqimg").addEventListener("click", () => requestImageFor([d], v || null));
   $("#btn-copy").addEventListener("click", () => copyToNewSheet(d));
   $("#btn-again")?.addEventListener("click", () => { S.justSaved = null; startCopyDraft(d, { keepLoc: true, focusLoc: true }); go("#/new"); });
