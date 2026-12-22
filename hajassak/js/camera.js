@@ -1,4 +1,4 @@
-/** 1.7.1 앱 안 카메라(인앱 카메라).
+/** 1.7.1 앱 안 카메라(인앱 카메라). 1.7.3: ImageCapture.takePhoto 우선, 방향 추정 회전 제거.
  *  안드로이드 크롬/PWA에서 <input type="file" capture>로 기본 카메라 앱을 부르면 브라우저 탭이 뒤로 내려가
  *  메모리 부족으로 정리되고 "Unable to complete previous operation due to low memory" 오류가 난다.
  *  → getUserMedia로 앱 안에서 후면 카메라를 띄우고 <canvas>로 한 장을 찍어 JPEG File로 돌려준다.
@@ -37,25 +37,38 @@ async function openStream() {
   }
   throw last || new Error("camera");
 }
-/** 1.7.2 방향 보정: 프레임 방향(가로/세로)이 화면 방향과 다를 때만 90° 돌려 화면과 같은 방향으로 만든다.
- *  프레임이 이미 화면과 같은 방향이면 그대로 둔다.
- *  돌리는 쪽: 화면 각도 0·90 → 시계 방향, 180·270 → 반시계 방향. */
-export function frameRotation(vw, vh, portrait = screenPortrait(), angle = screenAngle()) {
-  if (!vw || !vh || vw === vh) return 0;
-  const framePortrait = vh > vw;
-  if (framePortrait === portrait) return 0;
-  return angle === 180 || angle === 270 ? 270 : 90;
-}
-function drawFrame(video, rot) {
-  const vw = video.videoWidth, vh = video.videoHeight;
-  const c = document.createElement("canvas");
-  if (!rot) { c.width = vw; c.height = vh; c.getContext("2d").drawImage(video, 0, 0, vw, vh); return c; }
-  c.width = vh; c.height = vw;
-  const ctx = c.getContext("2d");
-  ctx.translate(c.width / 2, c.height / 2);
-  ctx.rotate((rot * Math.PI) / 180);
-  ctx.drawImage(video, -vw / 2, -vh / 2, vw, vh);
+/** 1.7.3 <video> 프레임을 보이는 그대로 캔버스에 옮긴다(회전 추정 없음 → 뷰파인더와 항상 같은 방향). */
+function drawFrame(video) {
+  const c = document.createElement("canvas"); c.width = video.videoWidth; c.height = video.videoHeight;
+  c.getContext("2d").drawImage(video, 0, 0, c.width, c.height);
   return c;
+}
+const toJpeg = (c, q = 0.92) => new Promise((r) => c.toBlob(r, "image/jpeg", q));
+const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]);
+
+/** 1.7.3 ImageCapture.takePhoto(): 안드로이드 카메라가 찍는 사진(기기 방향 정보가 반영된 JPEG).
+ *  EXIF 방향은 createImageBitmap(from-image)로 픽셀에 구워 넣고, 긴 변 최대 1920px JPEG로 만든다. */
+async function takePhotoBlob(track) {
+  if (typeof window.ImageCapture !== "function" || !track) return null;
+  const blob = await withTimeout(new ImageCapture(track).takePhoto(), 2500);
+  if (!blob || !blob.size) throw new Error("empty photo");
+  let src, w, h, close = () => {};
+  try {
+    if (typeof createImageBitmap !== "function") throw new Error("no bitmap");
+    const bmp = await createImageBitmap(blob, { imageOrientation: "from-image" });
+    src = bmp; w = bmp.width; h = bmp.height; close = () => bmp.close?.();
+  } catch {
+    const url = URL.createObjectURL(blob);
+    try { const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error("decode")); i.src = url; }); src = img; w = img.naturalWidth; h = img.naturalHeight; }
+    finally { setTimeout(() => URL.revokeObjectURL(url), 10000); }
+  }
+  if (!w || !h) { close(); throw new Error("decode"); }
+  const k = Math.min(1, 1920 / Math.max(w, h));
+  const c = document.createElement("canvas"); c.width = Math.round(w * k); c.height = Math.round(h * k);
+  c.getContext("2d").drawImage(src, 0, 0, c.width, c.height); close();
+  const out = await toJpeg(c); const size = [c.width, c.height]; c.width = c.height = 0;
+  if (!out) throw new Error("encode");
+  return { blob: out, size };
 }
 const stopStream = (s) => { try { s?.getTracks().forEach((t) => { try { t.stop(); } catch {} }); } catch {} };
 
@@ -129,12 +142,27 @@ export function openInAppCamera() {
     const shot = async () => {
       if (st.busy || !st.stream || !video.videoWidth) return; st.busy = true; shutter.disabled = true;
       try {
-        const c = drawFrame(video, frameRotation(video.videoWidth, video.videoHeight));
+        const vw = video.videoWidth, vh = video.videoHeight;
+        let blob = null, tag = "";
+        // 1) ImageCapture.takePhoto 우선 (실패·시간초과·미지원이면 2)
+        try {
+          const r = await takePhotoBlob(st.stream.getVideoTracks()[0]);
+          if (r) {
+            // 사진 방향(가로/세로)이 뷰파인더 영상 방향과 다르면 쓰지 않는다(센서 가로 사진이 그대로 오는 경우 → 90° 돌아가 보임).
+            const icPortrait = r.size[1] > r.size[0], vPortrait = vh > vw;
+            if (r.size[0] !== r.size[1] && vw !== vh && icPortrait !== vPortrait) tag = `IC버림 ${r.size[0]}×${r.size[1]} · `;
+            else { blob = r.blob; tag = `IC ${r.size[0]}×${r.size[1]} · V ${vw}×${vh}`; }
+          }
+        } catch (e) { tag = `IC실패:${e?.message === "timeout" ? "timeout" : (e?.name || e?.message || "")} `; }
+        // 2) <video> 프레임 그대로 (뷰파인더와 같은 방향)
+        if (!blob) {
+          const c = drawFrame(video);
+          blob = await toJpeg(c); c.width = c.height = 0;
+          tag += `V ${vw}×${vh}`;
+        }
         release(); // 찍은 뒤 바로 카메라 해제
-        const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.92));
-        c.width = c.height = 0;
         if (!blob) throw new Error("사진을 만들지 못했어요");
-        review(blob); // 찍은 사진 확인: 방향이 어긋나면 여기서 돌릴 수 있음
+        review(blob, `${tag} · ${screen.orientation?.type || "?"}`);
       } catch (e) { st.busy = false; showMsg(e); }
     };
     /* 1.7.2 촬영 확인 화면: 미리보기 + 회전 + 다시 찍기 + 사용. ‘사용’ 전에는 저장하지 않는다. */
@@ -142,6 +170,7 @@ export function openInAppCamera() {
     const reviewEl = document.createElement("div");
     reviewEl.className = "icam-review"; reviewEl.hidden = true;
     reviewEl.innerHTML = `<img class="icam-rv-img" alt="찍은 사진">
+      <small class="icam-rv-dbg" aria-hidden="true"></small>
       <div class="icam-rv-bar">
         <button type="button" class="icam-rv-rot" data-r="ccw" aria-label="왼쪽으로 90도 회전">↺</button>
         <button type="button" class="icam-rv-again" data-r="again">다시 찍기</button>
@@ -161,8 +190,9 @@ export function openInAppCamera() {
       }
       rvImg.style.transform = "rotate(" + shotRot + "deg) scale(" + k.toFixed(3) + ")";
     };
-    const review = (blob) => {
+    const review = (blob, dbg = "") => {
       shotBlob = blob; shotRot = 0; st.busy = false;
+      reviewEl.querySelector(".icam-rv-dbg").textContent = dbg;
       el.classList.add("icam-reviewing"); reviewEl.hidden = false; showReview();
     };
     const rotateBlob = async (blob, deg) => {
