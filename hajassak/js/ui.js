@@ -151,10 +151,21 @@ export function choose(title, options) {
     $$(".opt", s.el).forEach((b) => b.addEventListener("click", () => { val = options[+b.dataset.i].value; s.close(); }));
   });
 }
-export function pickFile(accept, { capture = false, multiple = false } = {}) {
+/** 1.7.1 사진 촬영(capture)은 기본 카메라 앱을 부르지 않고 앱 안 카메라(camera.js)로 찍는다.
+ *  안드로이드에서 카메라 앱으로 넘어가면 탭이 메모리 부족으로 정리돼 "low memory" 오류가 나기 때문.
+ *  앨범 선택(capture 없음)·사진이 아닌 파일은 예전 그대로. */
+export async function pickFile(accept, { capture = false, multiple = false } = {}) {
+  if (capture && /image/.test(accept)) {
+    const { openInAppCamera } = await import("./camera.js");
+    const r = await openInAppCamera();
+    return r;
+  }
+  return pickFileInput(accept, { multiple });
+}
+function pickFileInput(accept, { multiple = false } = {}) {
   return new Promise((resolve) => {
     const inp = document.createElement("input");
-    inp.type = "file"; inp.accept = accept; if (capture) inp.setAttribute("capture", "environment"); inp.multiple = multiple;
+    inp.type = "file"; inp.accept = accept; inp.multiple = multiple; // capture 속성 없음(외부 카메라 앱 호출 안 함)
     inp.style.display = "none"; document.body.appendChild(inp);
     inp.addEventListener("change", () => { resolve([...inp.files]); inp.remove(); }, { once: true });
     inp.addEventListener("cancel", () => { resolve([]); inp.remove(); }, { once: true });
