@@ -931,10 +931,10 @@ form.search .tg-fav{padding:6px 8px;font-size:12px;min-height:36px;min-width:36p
 .st-adv{margin:8px 16px 12px;border:1px solid var(--line,#e5e7eb);border-radius:12px;padding:8px 12px;background:#fafafa}
 .st-adv summary{cursor:pointer;font-weight:650;color:#4b5563}
 .dcard .ddone.is-done{background:#fff;border:1px solid var(--line,#d1d5db);color:#374151}
-.set-card{display:flex;flex-direction:row;align-items:center;gap:0;width:calc(100% - 32px);margin:8px 16px;padding:0;border:1px solid var(--line,#e5e7eb);border-radius:14px;background:#fff;text-align:left;overflow:hidden}
+.set-card{display:flex;flex-direction:row;align-items:center;gap:0;width:calc(100% - 32px);margin:8px 16px;padding:0;border:1px solid var(--line,#e5e7eb);border-radius:14px;background:var(--card);color:var(--ink);text-align:left;overflow:hidden}
 .set-card-main{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:14px 12px 14px 16px;border:0;background:transparent;text-align:left;cursor:pointer;color:inherit}
 .set-card b{font-size:16px}
-.set-card span{font-size:13px;color:#6b7280}
+.set-card span{font-size:13px;color:var(--sub)}
 .set-card-more{flex:none;width:44px;height:44px;min-width:44px;min-height:44px;margin:0 6px 0 0;border:0;background:rgba(17,64,59,.12);color:#11403b;font-size:22px;font-weight:800;line-height:1;cursor:pointer;border-radius:10px}
 .set-card-more:hover,.set-card-more:active{background:rgba(17,64,59,.2);color:#0a2e2b}
 .set-card-more:focus-visible,.set-card-main:focus-visible{outline:2px solid var(--brand,#147a6b);outline-offset:-2px}
@@ -1001,3 +1001,14 @@ body.icam-open{overflow:hidden}
 button.dtno{font-family:inherit;cursor:pointer;min-height:26px;padding:1px 9px;font-size:13px}
 .item-hd .row{flex-wrap:wrap}
 .dc-bot .dtno{align-self:center}
+
+/* ===== 1.7.5 목록 탭 카드·DT 번호 뱃지 다크모드 ===== */
+.set-card-more{background:var(--chip);color:var(--ink)}
+.set-card-more:hover,.set-card-more:active{background:var(--line);color:var(--ink)}
+.set-card-actions .set-move{color:var(--ink)}
+@media (prefers-color-scheme:dark){
+  .set-card-actions .set-del{color:#fca5a5;border-color:#7f1d1d;background:#3a1414}
+  .set-card-team{background:#102a27;border-color:#1f4d47}
+  .set-card-team b{color:#99f6e4}
+  .dtno{background:#1e1b4b;border-color:#4338ca;color:#c7d2fe}
+}
